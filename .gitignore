@@ -1,0 +1,39 @@
+# Dependencies & build outputs
+node_modules/
+frontend/node_modules/
+frontend/dist/
+.vite/
+frontend/.vite/
+*.tsbuildinfo
+
+# Python & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Local SQLite database & uploads
+*.db
+*.db-shm
+*.db-wal
+backend/uploads/
+
+# Secrets & environment files
+.env
+backend/.env
+frontend/.env
+frontend/.env.local
+
+# Office temporary lock files & local generated Excel creds
+~$*
+Amdavad_2030_Demo_Logins.xlsx
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

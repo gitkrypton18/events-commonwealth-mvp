@@ -1,0 +1,82 @@
+[
+  {
+    "key": "Amdavad 2030: Scope 1, 2 and 3 emission sources for the 40 Functional Areas",
+    "value": ""
+  },
+  {
+    "key": "Source of the 40 areas",
+    "value": "RFP – Appointment of a Consultant for support in planning for the Commonwealth Games 2030, Section 4 (Definitions), item 19, PDF pages 13–14. Names and numbering are as in the RFP."
+  },
+  {
+    "key": "Source of the emissions",
+    "value": "The RFP does not list emission sources. The mapping and the High/Medium/Low ratings are a desk judgement drafted by Claude (AI) from the GHG Protocol categories, not measured data. Validate them with each FA lead."
+  },
+  {
+    "key": "Sheets",
+    "value": ""
+  },
+  {
+    "key": "Matrix",
+    "value": "40 functional areas (rows) x 23 emission categories (columns), with the emission source written in each cell."
+  },
+  {
+    "key": "Heatmap",
+    "value": "The same grid with ratings only, plus counts per area and per category."
+  },
+  {
+    "key": "Register",
+    "value": "One row per area and source, with filters. Use this to build a calculator, dashboard or data-request list."
+  },
+  {
+    "key": "Categories",
+    "value": "What each category means, the data to collect, its unit and suggested emission-factor sources."
+  },
+  {
+    "key": "Ratings",
+    "value": ""
+  },
+  {
+    "key": "High / Medium / Low",
+    "value": "This FA books the emission. The rating is its expected size relative to other Games sources."
+  },
+  {
+    "key": "Shared",
+    "value": "This FA causes or influences the emission, but another FA books it (named in the cell). Do not add it again, or it will be double counted."
+  },
+  {
+    "key": "Not expected",
+    "value": "No meaningful source identified for this FA."
+  },
+  {
+    "key": "Assumptions that change which scope a source falls in",
+    "value": ""
+  },
+  {
+    "key": "Boundary",
+    "value": "Reporting entity is the Organising Company (OC), using operational control. Sites and fleets count as Scope 1 and 2 only while the OC controls them. Confirm this first: it moves the largest items."
+  },
+  {
+    "key": "Venues and Village",
+    "value": "The RFP says venue owners and delivery agencies develop and operate their venues. Construction appears under Cat 2 for the full Games picture; if the State, AMC or a developer pays, report it separately as associated emissions."
+  },
+  {
+    "key": "Contractors",
+    "value": "Fuel used by contractors in equipment the OC does not control is Scope 3 (Cat 1 or Cat 4), not Scope 1."
+  },
+  {
+    "key": "Attendee travel",
+    "value": "OC-funded travel and hotels are in Cat 6. Self-funded travel of spectators, press, sponsors and guests is in Cat 9, a convention adopted here because the GHG Protocol has no category for event attendees."
+  },
+  {
+    "key": "Fireworks; sewage treatment",
+    "value": "Placed under process emissions (1.3) as a convention. Some inventories put them under combustion or fugitive emissions."
+  },
+  {
+    "key": "Biofuels",
+    "value": "Report biogenic CO2 from HVO, biodiesel or biogas separately from the scopes."
+  },
+  {
+    "key": "FA 3 and FA 23",
+    "value": "The RFP lists both Anti-Doping and Medical Services and Doping Control. Here FA 3 covers testing and laboratory analysis; FA 23 covers medical care and waste from the doping stations."
+  }
+]

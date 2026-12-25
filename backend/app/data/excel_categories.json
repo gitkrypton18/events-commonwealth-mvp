@@ -1,0 +1,209 @@
+[
+  {
+    "code": "1.1",
+    "scope": "Scope 1",
+    "category": "Stationary combustion",
+    "description": "Fuel burned in fixed equipment the OC owns or controls: gensets, boilers, kitchens",
+    "dataToCollect": "Fuel purchased or burned, by type",
+    "unit": "litres, kg, SCM",
+    "factorSource": "IPCC 2006 Guidelines; DESNZ/DEFRA conversion factors"
+  },
+  {
+    "code": "1.2",
+    "scope": "Scope 1",
+    "category": "Mobile combustion",
+    "description": "Fuel burned in vehicles and mobile plant the OC owns or controls",
+    "dataToCollect": "Fuel used; if missing, km by vehicle type",
+    "unit": "litres, kg, km",
+    "factorSource": "IPCC 2006 Guidelines; India GHG Program road factors"
+  },
+  {
+    "code": "1.3",
+    "scope": "Scope 1",
+    "category": "Process emissions",
+    "description": "Gases released by chemical or biological processes rather than by burning fuel for energy",
+    "dataToCollect": "Fireworks mass; organic waste or wastewater treated on site",
+    "unit": "kg, tonnes, m3",
+    "factorSource": "IPCC 2006 Guidelines; supplier data"
+  },
+  {
+    "code": "1.4",
+    "scope": "Scope 1",
+    "category": "Fugitive emissions",
+    "description": "Leaks of refrigerants, fire-suppression gas, SF6, medical N2O and released CO2",
+    "dataToCollect": "Gas topped up or released, by gas type",
+    "unit": "kg of gas",
+    "factorSource": "IPCC AR5 or AR6 global warming potentials (use one set throughout)"
+  },
+  {
+    "code": "2.1",
+    "scope": "Scope 2",
+    "category": "Purchased electricity",
+    "description": "Grid or third-party electricity used at sites the OC controls",
+    "dataToCollect": "Metered consumption",
+    "unit": "kWh",
+    "factorSource": "CEA CO2 Baseline Database (India grid); contract instruments for market-based reporting"
+  },
+  {
+    "code": "2.2",
+    "scope": "Scope 2",
+    "category": "Purchased steam",
+    "description": "Steam bought from an outside supplier",
+    "dataToCollect": "Metered steam",
+    "unit": "kg, GJ",
+    "factorSource": "Supplier-specific factor"
+  },
+  {
+    "code": "2.3",
+    "scope": "Scope 2",
+    "category": "Purchased heating",
+    "description": "Heat or hot water bought from an outside supplier",
+    "dataToCollect": "Metered heat",
+    "unit": "kWh, GJ",
+    "factorSource": "Supplier-specific factor"
+  },
+  {
+    "code": "2.4",
+    "scope": "Scope 2",
+    "category": "Purchased cooling",
+    "description": "Chilled water bought from a district or landlord plant",
+    "dataToCollect": "Metered cooling",
+    "unit": "TRh, kWh",
+    "factorSource": "Supplier-specific factor"
+  },
+  {
+    "code": "3.1",
+    "scope": "Scope 3",
+    "category": "Cat 1: Purchased goods and services",
+    "description": "Cradle-to-gate emissions of goods and services bought",
+    "dataToCollect": "Quantity or spend by item",
+    "unit": "kg, units, INR",
+    "factorSource": "Supplier EPDs; LCA databases; spend-based factors"
+  },
+  {
+    "code": "3.2",
+    "scope": "Scope 3",
+    "category": "Cat 2: Capital goods",
+    "description": "Cradle-to-gate emissions of long-life assets: buildings, equipment, vehicles",
+    "dataToCollect": "Bill of quantities; asset register",
+    "unit": "tonnes, units, INR",
+    "factorSource": "EPDs; India construction-materials databases"
+  },
+  {
+    "code": "3.3",
+    "scope": "Scope 3",
+    "category": "Cat 3: Fuel- and energy-related activities",
+    "description": "Upstream emissions of fuel and power used, plus grid T&D losses (not in Scope 1 or 2)",
+    "dataToCollect": "Same fuel and kWh data as Scopes 1 and 2",
+    "unit": "litres, kWh",
+    "factorSource": "DESNZ/DEFRA well-to-tank factors; CEA T&D loss data"
+  },
+  {
+    "code": "3.4",
+    "scope": "Scope 3",
+    "category": "Cat 4: Upstream transportation and distribution",
+    "description": "Freight and storage of purchased goods, and other freight paid for by the OC",
+    "dataToCollect": "Weight x distance, by mode",
+    "unit": "tonne-km",
+    "factorSource": "GLEC Framework; DESNZ/DEFRA freight factors"
+  },
+  {
+    "code": "3.5",
+    "scope": "Scope 3",
+    "category": "Cat 5: Waste generated in operations",
+    "description": "Third-party treatment of waste and wastewater",
+    "dataToCollect": "Weight by waste type and treatment route",
+    "unit": "tonnes, m3",
+    "factorSource": "IPCC 2006 Guidelines; DESNZ/DEFRA waste factors"
+  },
+  {
+    "code": "3.6",
+    "scope": "Scope 3",
+    "category": "Cat 6: Business travel",
+    "description": "Travel (and hotel stays) paid for by the OC",
+    "dataToCollect": "Passenger-km by mode and class; room-nights",
+    "unit": "pkm, room-nights",
+    "factorSource": "DESNZ/DEFRA or ICAO for flights; hotel benchmarks"
+  },
+  {
+    "code": "3.7",
+    "scope": "Scope 3",
+    "category": "Cat 7: Employee commuting",
+    "description": "Daily travel of staff, volunteers and cast; home working",
+    "dataToCollect": "Headcount, days, distance, mode",
+    "unit": "pkm",
+    "factorSource": "India GHG Program road and rail factors"
+  },
+  {
+    "code": "3.8",
+    "scope": "Scope 3",
+    "category": "Cat 8: Upstream leased assets",
+    "description": "Assets the OC leases in but does not control, so not in Scope 1 or 2",
+    "dataToCollect": "Landlord energy data or floor area",
+    "unit": "kWh, m2",
+    "factorSource": "CEA grid factor; building benchmarks"
+  },
+  {
+    "code": "3.9",
+    "scope": "Scope 3",
+    "category": "Cat 9: Downstream transportation and distribution",
+    "description": "Transport not paid for by the OC. Used here for spectator and other self-funded attendee travel",
+    "dataToCollect": "Attendee origin and mode; parcels shipped",
+    "unit": "pkm, tonne-km",
+    "factorSource": "DESNZ/DEFRA or ICAO; India GHG Program"
+  },
+  {
+    "code": "3.10",
+    "scope": "Scope 3",
+    "category": "Cat 10: Processing of sold products",
+    "description": "Further processing by others of intermediate goods the OC sells",
+    "dataToCollect": "Quantity sold for processing",
+    "unit": "units, kg",
+    "factorSource": "Processor-specific data"
+  },
+  {
+    "code": "3.11",
+    "scope": "Scope 3",
+    "category": "Cat 11: Use of sold products",
+    "description": "Energy used by buyers of OC products and services, including optional indirect use",
+    "dataToCollect": "Units sold, viewing hours, guest nights",
+    "unit": "units, hours, nights",
+    "factorSource": "CEA grid factor; streaming and hotel studies"
+  },
+  {
+    "code": "3.12",
+    "scope": "Scope 3",
+    "category": "Cat 12: End-of-life treatment of sold products",
+    "description": "Disposal of items sold or given away, by the people who hold them",
+    "dataToCollect": "Weight of items distributed",
+    "unit": "kg",
+    "factorSource": "DESNZ/DEFRA waste factors; IPCC 2006 Guidelines"
+  },
+  {
+    "code": "3.13",
+    "scope": "Scope 3",
+    "category": "Cat 13: Downstream leased assets",
+    "description": "OC-owned or held assets leased to others",
+    "dataToCollect": "Tenant energy or floor area",
+    "unit": "kWh, m2",
+    "factorSource": "CEA grid factor; building benchmarks"
+  },
+  {
+    "code": "3.14",
+    "scope": "Scope 3",
+    "category": "Cat 14: Franchises",
+    "description": "Operations run by franchisees; used here also for merchandise licensees",
+    "dataToCollect": "Franchisee or licensee energy",
+    "unit": "kWh, INR",
+    "factorSource": "Licensee data; spend-based factors"
+  },
+  {
+    "code": "3.15",
+    "scope": "Scope 3",
+    "category": "Cat 15: Investments",
+    "description": "Emissions of entities and funds the OC invests in or finances",
+    "dataToCollect": "Investment value and share held",
+    "unit": "INR, % share",
+    "factorSource": "PCAF Standard"
+  }
+]

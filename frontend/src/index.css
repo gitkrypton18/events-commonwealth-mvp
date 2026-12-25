@@ -1,0 +1,135 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/manrope-latin-var.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-latin-var.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-manrope: "Manrope";
+  --font-dm-sans: "DM Sans";
+  --ew-deep-forest: #0F3D2E;
+  --ew-green: #22A652;
+  --ew-soft-mint: #D9F0DC;
+  --ew-off-white: #F8FBF6;
+  --ew-white: #FFFFFF;
+  --ew-charcoal: #102A2A;
+  --ew-slate-green: #526B63;
+  --ew-data-blue: #3FA9E8;
+  --ew-amber: #F2A51A;
+  --ew-pale-sage: #DCE9E0;
+}
+
+/* Strictly ONLY 2 fonts website-wide: Manrope (headings/display/KPI) & DM Sans (body/UI/mono/code) */
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono,
+  .font-sans,
+  .font-body {
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  h1, h2, h3, h4, h5, h6,
+  .font-heading,
+  .font-display,
+  .font-manrope {
+    font-family: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.02em;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    color: #102A2A;
+    background-color: #F8FBF6;
+  }
+}
+
+/* Exact EnviroWealth gridline background from ENVIROWEALTH_WEBSITE */
+.bg-ew-grid {
+  background-color: #F8FBF6;
+  background-image:
+    linear-gradient(to right, rgba(16, 185, 129, 0.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(16, 185, 129, 0.11) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-position: top center;
+}
+
+@media (min-width: 1024px) {
+  .bg-ew-grid {
+    background-size: 48px 48px;
+  }
+}
+
+@layer components {
+  .ew-card {
+    background: #FFFFFF;
+    border: 1px solid #DCE9E0;
+    border-radius: 0.9rem;
+    box-shadow: 0 1px 2px rgba(15, 61, 46, 0.04), 0 8px 24px -10px rgba(15, 61, 46, 0.08);
+  }
+
+  .ew-glass-bar {
+    background: rgba(255, 255, 255, 0.84);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(220, 233, 224, 0.9);
+    box-shadow: 0 12px 36px rgba(10, 36, 23, 0.05);
+  }
+}
+
+.text-kicker {
+  font-family: "Manrope", -apple-system, sans-serif;
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(16, 185, 129, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.5);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

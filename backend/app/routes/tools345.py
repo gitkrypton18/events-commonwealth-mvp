@@ -1,0 +1,469 @@
+import csv
+import hashlib
+import io
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from ..db import (
+    AbatementConfig,
+    Activity,
+    AssetReuseRecord,
+    AuditLog,
+    CreditRegistryEntry,
+    EventMeta,
+    ProcurementBid,
+    User,
+    get_db,
+    utcnow,
+)
+from ..security import assert_admin, get_current_user
+
+router = APIRouter(prefix="/v1", tags=["tools345"])
+
+
+# ==================== TOOL 3: PERSISTED ABATEMENT CONFIG ====================
+@router.get("/tool3/config")
+def get_tool3_config(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = db.query(AbatementConfig).filter(AbatementConfig.id == "amdavad-2030").first()
+    if not row:
+        return {
+            "baselineGamesT": 200000,
+            "creditPriceInr": 750,
+            "venueReusePct": 80,
+            "ebusFleetPct": 66,
+            "reGridPct": 85,
+            "transitPct": 70,
+            "plantForwardPct": 40,
+            "hiredOverlayPct": 96,
+            "version": 0,
+        }
+    d = dict(row.data or {})
+    d["version"] = row.version
+    return d
+
+
+@router.put("/tool3/config")
+def save_tool3_config(body: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "reviewer"):
+        raise HTTPException(status_code=403, detail="Only Admin or Reviewer can save official abatement configuration.")
+    row = db.query(AbatementConfig).filter(AbatementConfig.id == "amdavad-2030").first()
+    clean = {k: v for k, v in body.items() if k != "version"}
+    if row:
+        row.data = clean
+        row.version += 1
+        row.updated_by = user.name
+        row.updated_at = utcnow()
+    else:
+        row = AbatementConfig(id="amdavad-2030", data=clean, version=1, updated_by=user.name, updated_at=utcnow())
+        db.add(row)
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=None,
+        action="TOOL3_CONFIG_SAVED",
+        target="amdavad-2030",
+        detail=f"Saved abatement levers (baseline={clean.get('baselineGamesT')} t, venueReuse={clean.get('venueReusePct')}%)",
+    ))
+    db.commit()
+    out = dict(row.data)
+    out["version"] = row.version
+    return out
+
+
+# ==================== TOOL 4: PROCUREMENT BIDS & ASSET REUSE ====================
+def _bid_out(b: ProcurementBid) -> dict:
+    return {
+        "id": b.id,
+        "packageName": b.package_name,
+        "vendor": b.vendor,
+        "codeSigned": b.code_signed,
+        "priceScore": b.price_score,
+        "qualityScore": b.quality_score,
+        "sustainScore": b.sustain_score,
+        "localPct": b.local_msme_pct,
+        "updatedBy": b.updated_by,
+    }
+
+
+@router.get("/tool4/bids")
+def list_bids(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(ProcurementBid).order_by(ProcurementBid.id.asc()).all()
+    return {"bids": [_bid_out(b) for b in rows]}
+
+
+class BidPayload(BaseModel):
+    id: str | None = None
+    packageName: str = "Catering Services RFP"
+    vendor: str
+    codeSigned: bool = False
+    priceScore: float = 0.0
+    qualityScore: float = 0.0
+    sustainScore: float = 0.0
+    localPct: float = 0.0
+
+
+@router.post("/tool4/bids", status_code=status.HTTP_201_CREATED)
+def create_bid(body: BidPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    assert_admin(user)
+    bid_id = body.id or f"BID-{uuid.uuid4().hex[:6].upper()}"
+    b = ProcurementBid(
+        id=bid_id,
+        package_name=body.packageName,
+        vendor=body.vendor.strip(),
+        code_signed=body.codeSigned,
+        price_score=body.priceScore,
+        quality_score=body.qualityScore,
+        sustain_score=body.sustainScore,
+        local_msme_pct=body.localPct,
+        updated_by=user.name,
+        updated_at=utcnow(),
+    )
+    db.add(b)
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=27,
+        action="BID_CREATED",
+        target=bid_id,
+        detail=f"{b.vendor} (codeSigned={b.code_signed}, sustain={b.sustain_score})",
+    ))
+    db.commit()
+    return _bid_out(b)
+
+
+@router.put("/tool4/bids/{bid_id}")
+def update_bid(bid_id: str, body: BidPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    assert_admin(user)
+    b = db.query(ProcurementBid).filter(ProcurementBid.id == bid_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Bid not found.")
+    b.package_name = body.packageName
+    b.vendor = body.vendor.strip()
+    b.code_signed = body.codeSigned
+    b.price_score = body.priceScore
+    b.quality_score = body.qualityScore
+    b.sustain_score = body.sustainScore
+    b.local_msme_pct = body.localPct
+    b.updated_by = user.name
+    b.updated_at = utcnow()
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=27,
+        action="BID_UPDATED",
+        target=bid_id,
+        detail=f"{b.vendor} codeSigned={b.code_signed}",
+    ))
+    db.commit()
+    return _bid_out(b)
+
+
+@router.delete("/tool4/bids/{bid_id}")
+def delete_bid(bid_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    assert_admin(user)
+    b = db.query(ProcurementBid).filter(ProcurementBid.id == bid_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Bid not found.")
+    db.delete(b)
+    db.add(AuditLog(actor_email=user.email, actor_name=user.name, fa_no=27, action="BID_DELETED", target=bid_id, detail=b.vendor))
+    db.commit()
+    return {"ok": True}
+
+
+def _asset_out(a: AssetReuseRecord) -> dict:
+    return {
+        "id": a.id,
+        "asset": a.asset_name,
+        "mode": a.pathway,
+        "qtyPct": a.reuse_pct,
+        "target": a.target_note,
+        "owner": a.owner_name,
+    }
+
+
+@router.get("/tool4/assets")
+def list_assets(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return {"assets": [_asset_out(a) for a in db.query(AssetReuseRecord).order_by(AssetReuseRecord.id.asc()).all()]}
+
+
+class AssetPayload(BaseModel):
+    asset: str
+    mode: str
+    qtyPct: float
+    target: str = ""
+    owner: str = "Procurement Lead"
+
+
+@router.put("/tool4/assets/{asset_id}")
+def update_asset(asset_id: str, body: AssetPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    assert_admin(user)
+    a = db.query(AssetReuseRecord).filter(AssetReuseRecord.id == asset_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    a.asset_name = body.asset
+    a.pathway = body.mode
+    a.reuse_pct = max(0.0, min(100.0, body.qtyPct))
+    a.target_note = body.target
+    a.owner_name = body.owner
+    a.updated_by = user.name
+    a.updated_at = utcnow()
+    db.add(AuditLog(actor_email=user.email, actor_name=user.name, fa_no=27, action="ASSET_REUSE_UPDATED", target=asset_id, detail=f"{a.asset_name}: {a.reuse_pct}%"))
+    db.commit()
+    return _asset_out(a)
+
+
+# ==================== TOOL 5: CREDIT / LEGACY REGISTRY & SERVER EXPORTS ====================
+def _reg_out(c: CreditRegistryEntry) -> dict:
+    return {
+        "id": c.id,
+        "entryType": c.entry_type,
+        "standard": c.standard,
+        "projectName": c.project_name,
+        "projectId": c.project_id,
+        "volumeTco2e": c.volume_tco2e,
+        "vintage": c.vintage,
+        "serialRange": c.serial_range,
+        "retirementDate": c.retirement_date,
+        "correspondingAdjustment": c.corresponding_adjustment,
+        "status": c.status,
+    }
+
+
+@router.get("/tool5/registry")
+def list_registry(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(CreditRegistryEntry).order_by(CreditRegistryEntry.created_at.asc()).all()
+    return {"entries": [_reg_out(r) for r in rows]}
+
+
+class RegistryPayload(BaseModel):
+    entryType: str  # credit_retirement | nature_legacy | green_credit_csr
+    standard: str
+    projectName: str
+    projectId: str = ""
+    volumeTco2e: float = 0.0
+    vintage: str = ""
+    serialRange: str = ""
+    retirementDate: str = ""
+    correspondingAdjustment: str = "Pending disclosure"
+    status: str = "Open Slot"
+
+
+@router.post("/tool5/registry", status_code=status.HTTP_201_CREATED)
+def create_registry_entry(body: RegistryPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "reviewer"):
+        raise HTTPException(status_code=403, detail="Only Admin or Reviewer can manage the Offset/Legacy Registry.")
+    if body.entryType not in ("credit_retirement", "nature_legacy", "green_credit_csr"):
+        raise HTTPException(status_code=422, detail="Invalid entryType.")
+    # Hard anti-greenwashing guardrail: block Green Credits from being logged as carbon offsets
+    if body.entryType == "credit_retirement" and "green credit" in f"{body.standard} {body.projectName}".lower():
+        raise HTTPException(
+            status_code=422,
+            detail="INTEGRITY RULE VIOLATION: Green Credits are NOT carbon offsets and must use entryType='green_credit_csr'.",
+        )
+    rid = f"REG-{uuid.uuid4().hex[:6].upper()}"
+    entry = CreditRegistryEntry(
+        id=rid,
+        entry_type=body.entryType,
+        standard=body.standard.strip(),
+        project_name=body.projectName.strip(),
+        project_id=body.projectId.strip(),
+        volume_tco2e=body.volumeTco2e,
+        vintage=body.vintage.strip(),
+        serial_range=body.serialRange.strip(),
+        retirement_date=body.retirementDate.strip(),
+        corresponding_adjustment=body.correspondingAdjustment.strip(),
+        status=body.status.strip(),
+        created_by=user.name,
+        created_at=utcnow(),
+    )
+    db.add(entry)
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=None,
+        action="REGISTRY_ENTRY_CREATED",
+        target=rid,
+        detail=f"{entry.entry_type}: {entry.project_name} ({entry.volume_tco2e} tCO2e)",
+    ))
+    db.commit()
+    return _reg_out(entry)
+
+
+@router.delete("/tool5/registry/{entry_id}")
+def delete_registry_entry(entry_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    assert_admin(user)
+    row = db.query(CreditRegistryEntry).filter(CreditRegistryEntry.id == entry_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Registry entry not found.")
+    db.delete(row)
+    db.add(AuditLog(actor_email=user.email, actor_name=user.name, fa_no=None, action="REGISTRY_ENTRY_DELETED", target=entry_id, detail=row.project_name))
+    db.commit()
+    return {"ok": True}
+
+
+def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, scope_totals: dict, kind: str) -> bytes:
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=40, bottomMargin=40)
+    styles = getSampleStyleSheet()
+    ew_dark = colors.HexColor("#0F3D2E")
+    ew_green = colors.HexColor("#22A652")
+    ew_soft = colors.HexColor("#F8FBF6")
+    ew_line = colors.HexColor("#DCE9E0")
+
+    h_style = ParagraphStyle("EWTitle", parent=styles["Heading1"], textColor=ew_dark, fontSize=18, spaceAfter=4)
+    sub_style = ParagraphStyle("EWSub", parent=styles["Normal"], textColor=colors.HexColor("#526B63"), fontSize=9.5, spaceAfter=12)
+    sec_style = ParagraphStyle("EWSec", parent=styles["Heading2"], textColor=ew_dark, fontSize=12, spaceBefore=12, spaceAfter=6)
+    body_style = ParagraphStyle("EWBody", parent=styles["Normal"], textColor=colors.HexColor("#102A2A"), fontSize=9.5, leading=14)
+
+    story = [
+        Paragraph("ENVIROWEALTH · AMDAVAD 2030 EVENT SUSTAINABILITY &amp; CARBON OS", ParagraphStyle("Kicker", parent=styles["Normal"], textColor=ew_green, fontSize=8, spaceAfter=4)),
+        Paragraph(title, h_style),
+        Paragraph(
+            f"Reporting Entity: <b>{entity}</b> &nbsp;|&nbsp; Report Type: <b>{kind.upper()}</b> &nbsp;|&nbsp; "
+            f"Generated: <b>{utcnow().strftime('%Y-%m-%d %H:%M UTC')}</b> &nbsp;|&nbsp; Records: <b>{act_count}</b>",
+            sub_style,
+        ),
+        Paragraph("Executive Scope Summary (Countable Reference Inventory)", sec_style),
+    ]
+
+    data = [
+        ["Scope", "tCO2e", "kgCO2e", "Share (%)"],
+        [
+            "Scope 1 — Direct",
+            f"{scope_totals['Scope 1']/1000:.3f}",
+            f"{scope_totals['Scope 1']:,.2f}",
+            f"{(scope_totals['Scope 1']/(total_t*1000)*100) if total_t else 0:.1f}%",
+        ],
+        [
+            "Scope 2 — Purchased Energy",
+            f"{scope_totals['Scope 2']/1000:.3f}",
+            f"{scope_totals['Scope 2']:,.2f}",
+            f"{(scope_totals['Scope 2']/(total_t*1000)*100) if total_t else 0:.1f}%",
+        ],
+        [
+            "Scope 3 — Value Chain",
+            f"{scope_totals['Scope 3']/1000:.3f}",
+            f"{scope_totals['Scope 3']:,.2f}",
+            f"{(scope_totals['Scope 3']/(total_t*1000)*100) if total_t else 0:.1f}%",
+        ],
+        ["Total Countable Inventory", f"{total_t:.3f}", f"{total_t*1000:,.2f}", "100.0%"],
+    ]
+    tbl = Table(data, colWidths=[210, 95, 110, 95])
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), ew_dark),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ("BACKGROUND", (0, 1), (-1, -2), ew_soft),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#D9F0DC")),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.5, ew_line),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(tbl)
+    story.append(Spacer(1, 14))
+    story.append(Paragraph("Standards Alignment &amp; Integrity Guardrails", sec_style))
+    for line in [
+        "• Aligned with ISO 20121:2024, ISO 14064-1:2018, ISO 14064-3:2019, ISO 14068:2026, and ISO 20400:2017.",
+        "• Regulatory context: India Solid Waste Management Rules, 2026 (MoEFCC) and Lok Sabha Q2326 (15 Dec 2025, SUMP + CRCAP alignment).",
+        "• Voluntary buy-and-retire of India's CCTS CCCs is NOT yet confirmed.",
+        "• Green Credits are NOT carbon offsets and are segregated into the Legacy/CSR registry layer.",
+        "• Audit Note: Every export is SHA-256 checksummed and logged in the append-only audit trail.",
+    ]:
+        story.append(Paragraph(line, body_style))
+        story.append(Spacer(1, 3))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+@router.get("/tool5/export/{kind}")
+def export_report(kind: str, format: str = "md", user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if kind not in ("ioc", "gri", "scorecard", "csv"):
+        raise HTTPException(status_code=404, detail="Unsupported report kind.")
+
+    meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+    acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
+
+    if kind == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["id", "fa_no", "activity_name", "scope", "boundary", "status", "owner", "ref_qty", "actual_qty", "unit", "demo_factor", "share_pct", "ref_kg_co2e"])
+        for a in acts:
+            d = a.data or {}
+            qty = float(d.get("referenceQty") or 0)
+            fac = float(d.get("demoFactorKgPerUnit") or 0)
+            share = float(d.get("attributionSharePct") or 0) / 100.0
+            countable = a.boundary_decision in ("full", "partial") and not d.get("isSharedReference")
+            kg = round(qty * fac * share, 2) if (countable and fac > 0) else 0.0
+            w.writerow([a.id, a.fa_no, d.get("activityName", ""), a.scope, a.boundary_decision, a.status, a.owner_name, qty, d.get("actualQty", ""), d.get("unit", ""), fac, d.get("attributionSharePct", 0), kg])
+        content = buf.getvalue().encode("utf-8")
+        media = "text/csv; charset=utf-8"
+        fname = "amdavad-2030-inventory-export.csv"
+    else:
+        scope_totals = {"Scope 1": 0.0, "Scope 2": 0.0, "Scope 3": 0.0}
+        for a in acts:
+            d = a.data or {}
+            if a.boundary_decision in ("full", "partial") and not d.get("isSharedReference") and float(d.get("demoFactorKgPerUnit") or 0) > 0:
+                kg = float(d.get("referenceQty") or 0) * float(d.get("demoFactorKgPerUnit") or 0) * (float(d.get("attributionSharePct") or 0) / 100.0)
+                scope_totals[a.scope] = scope_totals.get(a.scope, 0.0) + kg
+        total_t = sum(scope_totals.values()) / 1000.0
+        titles = {
+            "ioc": "Amdavad 2030 — IOC Carbon Footprint Report (Tables 6 & 7)",
+            "gri": "Amdavad 2030 — ISO 20121:2024 + GRI Sustainability Disclosure",
+            "scorecard": "Amdavad 2030 — Public Credibility & Legacy Scorecard",
+        }
+        entity = (meta.data or {}).get("reportingEntity", "Amdavad 2030 OC") if meta else "Amdavad 2030 OC"
+        if format.lower() == "pdf":
+            content = _build_pdf_bytes(titles[kind], entity, total_t, len(acts), scope_totals, kind)
+            media = "application/pdf"
+            fname = f"amdavad-2030-{kind}-report.pdf"
+        else:
+            md = [
+                f"# {titles[kind]}",
+                f"**Generated by Backend Engine** · **UTC:** {utcnow().strftime('%Y-%m-%d %H:%M')}",
+                f"**Reporting Entity:** {entity}",
+                f"**Total Countable Reference Inventory:** {total_t:.3f} tCO₂e ({len(acts)} records)",
+                "",
+                "## Scope Breakdown",
+                f"- **Scope 1:** {scope_totals['Scope 1']/1000:.3f} tCO₂e",
+                f"- **Scope 2:** {scope_totals['Scope 2']/1000:.3f} tCO₂e",
+                f"- **Scope 3:** {scope_totals['Scope 3']/1000:.3f} tCO₂e",
+                "",
+                "## Standards & Guardrails",
+                "- ISO 20121:2024 · ISO 14064-1:2018 · ISO 14064-3:2019 · ISO 14068:2026 · ISO 20400:2017",
+                "- Regulatory context: India Solid Waste Management Rules, 2026 (MoEFCC) · Lok Sabha Q2326 (15 Dec 2025, SUMP + CRCAP alignment).",
+                "- Voluntary buy-and-retire of India's CCTS CCCs is NOT yet confirmed.",
+                "- Green Credits are NOT carbon offsets and are segregated into the Legacy/CSR layer.",
+            ]
+            content = "\n".join(md).encode("utf-8")
+            media = "text/markdown; charset=utf-8"
+            fname = f"amdavad-2030-{kind}-report.md"
+
+    digest = hashlib.sha256(content).hexdigest()
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=None,
+        action="REPORT_EXPORTED",
+        target=kind,
+        detail=f"{fname} (sha256={digest[:12]}, {len(content)} bytes)",
+    ))
+    db.commit()
+    return Response(
+        content=content,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "X-Content-SHA256": digest,
+        },
+    )

@@ -1,0 +1,74 @@
+<svg width="180" height="180" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="favicon-logo-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stopColor="#34d399" />
+      <stop offset="50%" stopColor="#10b981" />
+      <stop offset="100%" stopColor="#059669" />
+    </linearGradient>
+    <linearGradient id="favicon-bg-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stopColor="#064e3b" />
+      <stop offset="100%" stopColor="#022c22" />
+    </linearGradient>
+  </defs>
+
+  {/* Background rounded square */}
+  <rect
+    x="1"
+    y="1"
+    width="38"
+    height="38"
+    rx="10"
+    fill="url(#favicon-bg-gradient)"
+    stroke="#10b981"
+    stroke-width="1.2"
+  />
+
+  {/* E mark — 3 horizontal bars */}
+  {/* Top bar */}
+  <rect
+    x="10"
+    y="9"
+    width="20"
+    height="4"
+    rx="2"
+    fill="url(#favicon-logo-gradient)"
+  />
+
+  {/* Middle bar */}
+  <rect
+    x="10"
+    y="18"
+    width="16"
+    height="4"
+    rx="2"
+    fill="url(#favicon-logo-gradient)"
+  />
+
+  {/* Bottom bar */}
+  <rect
+    x="10"
+    y="27"
+    width="20"
+    height="4"
+    rx="2"
+    fill="url(#favicon-logo-gradient)"
+  />
+
+  {/* Left vertical connector */}
+  <rect
+    x="8"
+    y="9"
+    width="4"
+    height="22"
+    rx="2"
+    fill="url(#favicon-logo-gradient)"
+  />
+
+  {/* Leaf accent dot */}
+  <circle
+    cx="32"
+    cy="10"
+    r="2.6"
+    fill="#34d399"
+  />
+</svg>
