@@ -18,6 +18,11 @@ def _login(email: str, password: str) -> dict[str, str]:
 def test_p0a_cross_fa_isolation_on_runs_exports_reassignment_and_register():
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
+    # Ensure baseline starts unfrozen for deterministic parity check
+    m0 = client.get("/v1/state", headers=admin).json()["eventMeta"]
+    m0["referenceFrozen"] = False
+    m0.pop("frozenRunId", None)
+    client.put("/v1/event-meta", json=m0, headers=admin)
     leadership = _login("leadership@amdavad2030.local", "EwLeader@2030!")
 
     # Leadership cannot persist new runs (403)
@@ -91,6 +96,11 @@ def test_p0a_cross_fa_isolation_on_runs_exports_reassignment_and_register():
 def test_p0c_p0d_negative_qty_actual_gap_factor_link_and_freeze_lock():
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
+    # Ensure baseline starts unfrozen for deterministic parity check
+    m0 = client.get("/v1/state", headers=admin).json()["eventMeta"]
+    m0["referenceFrozen"] = False
+    m0.pop("frozenRunId", None)
+    client.put("/v1/event-meta", json=m0, headers=admin)
 
     # Negative quantity rejected (422)
     aid = f"QA-NEG-{uuid.uuid4().hex[:5].upper()}"
@@ -170,6 +180,11 @@ def test_p0c_p0d_negative_qty_actual_gap_factor_link_and_freeze_lock():
 def test_p0_round2_ledger_csv_parity_audit_isolation_draft_factor_and_stages():
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
+    # Ensure baseline starts unfrozen for deterministic parity check
+    m0 = client.get("/v1/state", headers=admin).json()["eventMeta"]
+    m0["referenceFrozen"] = False
+    m0.pop("frozenRunId", None)
+    client.put("/v1/event-meta", json=m0, headers=admin)
 
     # 1. Audit log MUST NOT leak global fa_no=None entries to FA-scoped users!
     cat_audit = client.get("/v1/audit", headers=catering).json()["entries"]
@@ -237,7 +252,16 @@ def test_p0_round2_ledger_csv_parity_audit_isolation_draft_factor_and_stages():
         # Freeze pins a real immutable frozenRunId and blocks CSV overwriting referenceQty (409)
         frz = client.post("/v1/reference/freeze", headers=admin)
         assert frz.status_code == 200
-        assert frz.json()["frozenRunId"].startswith("RUN-")
+        pinned_id = frz.json()["frozenRunId"]
+        assert pinned_id.startswith("RUN-")
+        # Repeated freeze without ?force=true is blocked (409)
+        assert client.post("/v1/reference/freeze", headers=admin).status_code == 409
+        # Invalid run_id returns 404
+        assert client.get("/v1/tool5/export/ioc?format=pdf&run_id=RUN-NOPE", headers=admin).status_code == 404
+        # CSV export with pinned run_id emits snapshot_run_id column
+        snap_csv = client.get(f"/v1/tool5/export/csv?run_id={pinned_id}", headers=admin).text
+        assert snap_csv.startswith("snapshot_run_id,")
+        assert pinned_id in snap_csv
         assert (
             client.post(
                 "/v1/tool2/csv-commit",
@@ -247,9 +271,15 @@ def test_p0_round2_ledger_csv_parity_audit_isolation_draft_factor_and_stages():
             == 409
         )
 
+        # Direct draft -> approved blocked (409 submission gate)
+        assert (
+            client.post(f"/v1/activities/{aid_ok}/status", json={"status": "approved"}, headers=admin).status_code
+            == 409
+        )
+
         # Markdown export references pinned frozenRunId
         md = client.get("/v1/tool5/export/ioc?format=md", headers=admin).text
-        assert frz.json()["frozenRunId"] in md
+        assert pinned_id in md
     finally:
         client.delete(f"/v1/activities/{aid_ok}", headers=admin)
         client.delete(f"/v1/activities/{aid_drf}", headers=admin)

@@ -294,6 +294,12 @@ def change_status(
         raise HTTPException(status_code=422, detail="Invalid status.")
     if body.status in ("approved", "returned"):
         assert_can_review(user)
+        # Round-3 audit fix: Enforce formal submission gate before approval
+        if body.status == "approved" and act.status != "submitted":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot approve directly from '{act.status}' — activity must be 'submitted' first.",
+            )
     else:
         assert_can_write_fa(user, act.fa_no)
 
@@ -432,12 +438,23 @@ def update_event_meta(body: dict, user: User = Depends(get_current_user), db: Se
 
 
 @router.post("/reference/freeze")
-def freeze_reference(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def freeze_reference(
+    force: bool = False,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     if user.role not in ("admin", "reviewer"):
         raise HTTPException(status_code=403, detail="Only Admin or Reviewer can freeze Reference Baseline.")
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     if not meta:
         raise HTTPException(status_code=404, detail="Event meta not found.")
+    existing_data = dict(meta.data or {})
+    # Round-3 audit fix: Prevent silently overwriting an already-frozen baseline
+    if existing_data.get("referenceFrozen") and not force:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Reference baseline is already frozen at {existing_data.get('frozenRunId')}. Pass ?force=true explicitly to replace it.",
+        )
     from .tool2 import RunRequest, create_inventory_run
     # Actually execute and pin an immutable Reference InventoryRun snapshot
     run_summary = create_inventory_run(

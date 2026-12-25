@@ -38,6 +38,8 @@ export default function Tool5AuditVault({
   const [regVol, setRegVol] = useState(0);
   const [regErr, setRegErr] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [availableRuns, setAvailableRuns] = useState<Array<{ id: string; stage: string; totalKg: number; createdAt: string }>>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string>("");
 
   useEffect(() => {
     if (!getStoredToken()) return;
@@ -50,6 +52,12 @@ export default function Tool5AuditVault({
       .catch(() => {
         // Offline fallback
       });
+    api
+      .listTool2Runs()
+      .then((res) => {
+        if (!cancelled) setAvailableRuns(res.runs || []);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -94,7 +102,7 @@ export default function Tool5AuditVault({
     setExportStatus(null);
     if (getStoredToken()) {
       try {
-        const { blob, sha256, filename } = await api.exportReport(kind, format);
+        const { blob, sha256, filename } = await api.exportReport(kind, format, selectedRunId || undefined);
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -456,6 +464,25 @@ export default function Tool5AuditVault({
 
       {sub === "reports" && (
         <div className="space-y-3 text-xs">
+          {availableRuns.length > 0 && (
+            <div className="ew-card p-3.5 bg-[#F8FBF6] flex flex-wrap items-center justify-between gap-3">
+              <span className="font-semibold text-[#0F3D2E]">
+                Snapshot Source for Reports &amp; CSV:
+              </span>
+              <select
+                value={selectedRunId}
+                onChange={(e) => setSelectedRunId(e.target.value)}
+                className="rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F3D2E]"
+              >
+                <option value="">Default (Frozen Baseline or Live)</option>
+                {availableRuns.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.id} — {r.stage} ({(r.totalKg / 1000).toFixed(3)} t) · {r.createdAt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {exportStatus && (
             <div className="ew-card p-3 bg-[#D9F0DC]/40 border-[#22A652]/30 text-[#0F3D2E] font-semibold">
               {exportStatus}

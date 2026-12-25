@@ -61,8 +61,9 @@ def resolve_activity_factor(d: dict, ef_map: dict[str, EmissionFactor]) -> tuple
         ef_row = ef_map.get(ef_id)
         if not ef_row:
             return None, f"Linked factor '{ef_id}' not found in registry", ef_id
-        if str(ef_row.status or "").strip().lower() == "draft":
-            return None, f"Linked factor '{ef_id}' is Draft (not approved)", ef_id
+        ef_status = str(ef_row.status or "").strip().lower()
+        if ef_status in ("draft", "retired"):
+            return None, f"Linked factor '{ef_id}' is {ef_row.status} (not active/approved)", ef_id
         ef_unit = str(ef_row.unit or "").strip().lower()
         if act_unit and ef_unit and act_unit != ef_unit:
             return None, f"Unit mismatch: activity '{act_unit}' vs factor '{ef_unit}'", ef_id

@@ -406,6 +406,14 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     meta_data = (meta.data or {}) if meta else {}
     snapshot_id = run_id or meta_data.get("frozenRunId") or "live-unfrozen"
+    pinned_run = None
+    if run_id:
+        pinned_run = db.query(InventoryRun).filter(InventoryRun.id == run_id).first()
+        if not pinned_run:
+            raise HTTPException(status_code=404, detail=f"Snapshot run '{run_id}' not found.")
+    elif snapshot_id != "live-unfrozen":
+        pinned_run = db.query(InventoryRun).filter(InventoryRun.id == snapshot_id).first()
+
     ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
 
     # P0-A: Enforce FA read scoping on ALL exports (no cross-FA CSV/report leakage!)
@@ -415,37 +423,56 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
     if kind == "csv":
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["id", "fa_no", "activity_name", "scope", "boundary", "status", "owner", "ref_qty", "actual_qty", "unit", "resolved_factor", "factor_source", "share_pct", "ref_kg_co2e"])
-        for a in acts:
-            d = a.data or {}
-            qty = float(d.get("referenceQty") or 0)
-            share = float(d.get("attributionSharePct") or 0) / 100.0
-            countable = a.boundary_decision in ("full", "partial") and not d.get("isSharedReference")
-            fac_dec, _gap, fac_src = resolve_activity_factor(d, ef_map)
-            fac = float(fac_dec) if fac_dec is not None else 0.0
-            kg = round(qty * fac * share, 2) if (countable and fac_dec is not None) else ""
-            w.writerow([
-                _safe_csv_cell(a.id),
-                a.fa_no,
-                _safe_csv_cell(d.get("activityName", "")),
-                _safe_csv_cell(a.scope),
-                _safe_csv_cell(a.boundary_decision),
-                _safe_csv_cell(a.status),
-                _safe_csv_cell(a.owner_name),
-                qty,
-                "" if d.get("actualQty") is None else d.get("actualQty"),
-                _safe_csv_cell(d.get("unit", "")),
-                fac,
-                _safe_csv_cell(fac_src),
-                d.get("attributionSharePct", 0),
-                kg,
-            ])
+        if pinned_run and pinned_run.results:
+            # Round-3 audit fix: Export pinned snapshot rows (NOT live mutable records!)
+            w.writerow(["snapshot_run_id", "id", "fa_no", "activity_name", "scope", "qty", "unit", "factor", "share_pct", "status", "kg_co2e"])
+            for ln in pinned_run.results:
+                if not can_read_fa(user, int(ln.get("faNo", 0))):
+                    continue
+                w.writerow([
+                    _safe_csv_cell(pinned_run.id),
+                    _safe_csv_cell(ln.get("id", "")),
+                    ln.get("faNo", ""),
+                    _safe_csv_cell(ln.get("activityName", "")),
+                    _safe_csv_cell(ln.get("scope", "")),
+                    ln.get("qty", ""),
+                    _safe_csv_cell(ln.get("unit", "")),
+                    ln.get("factor", ""),
+                    ln.get("sharePct", ""),
+                    _safe_csv_cell(ln.get("status", "")),
+                    "" if ln.get("kgCO2e") is None else ln.get("kgCO2e"),
+                ])
+        else:
+            w.writerow(["id", "fa_no", "activity_name", "scope", "boundary", "status", "owner", "ref_qty", "actual_qty", "unit", "resolved_factor", "factor_source", "share_pct", "ref_kg_co2e"])
+            for a in acts:
+                d = a.data or {}
+                qty = float(d.get("referenceQty") or 0)
+                share = float(d.get("attributionSharePct") or 0) / 100.0
+                countable = a.boundary_decision in ("full", "partial") and not d.get("isSharedReference")
+                fac_dec, _gap, fac_src = resolve_activity_factor(d, ef_map)
+                fac = float(fac_dec) if fac_dec is not None else 0.0
+                kg = round(qty * fac * share, 2) if (countable and fac_dec is not None) else ""
+                w.writerow([
+                    _safe_csv_cell(a.id),
+                    a.fa_no,
+                    _safe_csv_cell(d.get("activityName", "")),
+                    _safe_csv_cell(a.scope),
+                    _safe_csv_cell(a.boundary_decision),
+                    _safe_csv_cell(a.status),
+                    _safe_csv_cell(a.owner_name),
+                    qty,
+                    "" if d.get("actualQty") is None else d.get("actualQty"),
+                    _safe_csv_cell(d.get("unit", "")),
+                    fac,
+                    _safe_csv_cell(fac_src),
+                    d.get("attributionSharePct", 0),
+                    kg,
+                ])
         content = buf.getvalue().encode("utf-8")
         media = "text/csv; charset=utf-8"
-        fname = "amdavad-2030-inventory-export.csv"
+        fname = f"amdavad-2030-{snapshot_id}.csv" if pinned_run else "amdavad-2030-inventory-export.csv"
     else:
         scope_totals = {"Scope 1": 0.0, "Scope 2": 0.0, "Scope 3": 0.0}
-        pinned_run = db.query(InventoryRun).filter(InventoryRun.id == snapshot_id).first() if snapshot_id != "live-unfrozen" else None
         if pinned_run and pinned_run.results:
             for ln in pinned_run.results:
                 if can_read_fa(user, int(ln.get("faNo", 0))) and ln.get("kgCO2e") is not None:

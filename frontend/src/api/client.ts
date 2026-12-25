@@ -305,11 +305,14 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/v1/tool5/registry/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
-  exportReport: async (kind: "ioc" | "gri" | "scorecard" | "csv", format: "md" | "pdf" = "md") => {
+  exportReport: async (kind: "ioc" | "gri" | "scorecard" | "csv", format: "md" | "pdf" = "md", runId?: string) => {
     const token = getStoredToken();
     const headers = new Headers();
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    const qs = kind === "csv" ? "" : `?format=${format}`;
+    const params = new URLSearchParams();
+    if (kind !== "csv") params.set("format", format);
+    if (runId) params.set("run_id", runId);
+    const qs = params.toString() ? `?${params.toString()}` : "";
     const res = await fetch(`/v1/tool5/export/${kind}${qs}`, {
       method: "GET",
       headers,
