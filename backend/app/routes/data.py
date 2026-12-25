@@ -90,7 +90,7 @@ def get_state(user: User = Depends(get_current_user), db: Session = Depends(get_
             "detail": x.detail,
         }
         for x in audits
-        if user.role in ("admin", "reviewer", "leadership") or x.fa_no is None or can_read_fa(user, x.fa_no)
+        if user.role in ("admin", "reviewer", "leadership") or (x.fa_no is not None and can_read_fa(user, x.fa_no))
     ]
 
     return {
@@ -438,9 +438,18 @@ def freeze_reference(user: User = Depends(get_current_user), db: Session = Depen
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     if not meta:
         raise HTTPException(status_code=404, detail="Event meta not found.")
+    from .tool2 import RunRequest, create_inventory_run
+    # Actually execute and pin an immutable Reference InventoryRun snapshot
+    run_summary = create_inventory_run(
+        RunRequest(stage="Reference", scope2Method="location", reTariffPct=0.0),
+        user=user,
+        db=db,
+    )
     data = dict(meta.data or {})
     data["referenceFrozen"] = True
+    data["frozenRunId"] = run_summary["id"]
     data["referenceFrozenAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    data["referenceFrozenBy"] = user.name
     meta.data = data
     meta.version += 1
     meta.updated_at = utcnow()
@@ -449,11 +458,11 @@ def freeze_reference(user: User = Depends(get_current_user), db: Session = Depen
         actor_name=user.name,
         fa_no=None,
         action="REFERENCE_FROZEN",
-        target="amdavad-2030",
-        detail="Pinned Reference Baseline Snapshot — immutable.",
+        target=run_summary["id"],
+        detail=f"Pinned immutable Reference Baseline snapshot {run_summary['id']} ({run_summary['totalKg']} kg CO2e).",
     ))
     db.commit()
-    return {"eventMeta": meta.data, "version": meta.version}
+    return {"eventMeta": meta.data, "version": meta.version, "frozenRunId": run_summary["id"], "totalKg": run_summary["totalKg"]}
 
 
 @router.post("/scenarios", status_code=status.HTTP_201_CREATED)

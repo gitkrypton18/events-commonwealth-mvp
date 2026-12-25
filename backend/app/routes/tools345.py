@@ -12,13 +12,16 @@ from ..db import (
     AssetReuseRecord,
     AuditLog,
     CreditRegistryEntry,
+    EmissionFactor,
     EventMeta,
+    InventoryRun,
     ProcurementBid,
     User,
     get_db,
     utcnow,
 )
 from ..security import assert_admin, can_read_fa, get_current_user
+from .tool2 import resolve_activity_factor
 
 router = APIRouter(prefix="/v1", tags=["tools345"])
 
@@ -303,7 +306,7 @@ def delete_registry_entry(entry_id: str, user: User = Depends(get_current_user),
     return {"ok": True}
 
 
-def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, scope_totals: dict, kind: str) -> bytes:
+def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, scope_totals: dict, kind: str, snapshot_id: str = "live-unfrozen") -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -328,6 +331,7 @@ def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, sc
         Paragraph("<font color='#B45309'><b>STATUS: SYNTHETIC DEMO / DRAFT — NOT INDEPENDENTLY VERIFIED</b></font>", ParagraphStyle("Draft", parent=styles["Normal"], fontSize=9, spaceAfter=4)),
         Paragraph(
             f"Reporting Entity: <b>{entity}</b> &nbsp;|&nbsp; Report Type: <b>{kind.upper()}</b> &nbsp;|&nbsp; "
+            f"Snapshot Run: <b>{snapshot_id}</b> &nbsp;|&nbsp; "
             f"Generated: <b>{utcnow().strftime('%Y-%m-%d %H:%M UTC')}</b> &nbsp;|&nbsp; Records: <b>{act_count}</b>",
             sub_style,
         ),
@@ -395,11 +399,15 @@ def _safe_csv_cell(val) -> str:
 
 
 @router.get("/tool5/export/{kind}")
-def export_report(kind: str, format: str = "md", user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def export_report(kind: str, format: str = "md", run_id: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if kind not in ("ioc", "gri", "scorecard", "csv"):
         raise HTTPException(status_code=404, detail="Unsupported report kind.")
 
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+    meta_data = (meta.data or {}) if meta else {}
+    snapshot_id = run_id or meta_data.get("frozenRunId") or "live-unfrozen"
+    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+
     # P0-A: Enforce FA read scoping on ALL exports (no cross-FA CSV/report leakage!)
     all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
     acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
@@ -407,14 +415,15 @@ def export_report(kind: str, format: str = "md", user: User = Depends(get_curren
     if kind == "csv":
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["id", "fa_no", "activity_name", "scope", "boundary", "status", "owner", "ref_qty", "actual_qty", "unit", "demo_factor", "share_pct", "ref_kg_co2e"])
+        w.writerow(["id", "fa_no", "activity_name", "scope", "boundary", "status", "owner", "ref_qty", "actual_qty", "unit", "resolved_factor", "factor_source", "share_pct", "ref_kg_co2e"])
         for a in acts:
             d = a.data or {}
             qty = float(d.get("referenceQty") or 0)
-            fac = float(d.get("demoFactorKgPerUnit") or 0)
             share = float(d.get("attributionSharePct") or 0) / 100.0
             countable = a.boundary_decision in ("full", "partial") and not d.get("isSharedReference")
-            kg = round(qty * fac * share, 2) if (countable and fac > 0) else ""
+            fac_dec, _gap, fac_src = resolve_activity_factor(d, ef_map)
+            fac = float(fac_dec) if fac_dec is not None else 0.0
+            kg = round(qty * fac * share, 2) if (countable and fac_dec is not None) else ""
             w.writerow([
                 _safe_csv_cell(a.id),
                 a.fa_no,
@@ -427,6 +436,7 @@ def export_report(kind: str, format: str = "md", user: User = Depends(get_curren
                 "" if d.get("actualQty") is None else d.get("actualQty"),
                 _safe_csv_cell(d.get("unit", "")),
                 fac,
+                _safe_csv_cell(fac_src),
                 d.get("attributionSharePct", 0),
                 kg,
             ])
@@ -435,26 +445,35 @@ def export_report(kind: str, format: str = "md", user: User = Depends(get_curren
         fname = "amdavad-2030-inventory-export.csv"
     else:
         scope_totals = {"Scope 1": 0.0, "Scope 2": 0.0, "Scope 3": 0.0}
-        for a in acts:
-            d = a.data or {}
-            if a.boundary_decision in ("full", "partial") and not d.get("isSharedReference") and float(d.get("demoFactorKgPerUnit") or 0) > 0:
-                kg = float(d.get("referenceQty") or 0) * float(d.get("demoFactorKgPerUnit") or 0) * (float(d.get("attributionSharePct") or 0) / 100.0)
-                scope_totals[a.scope] = scope_totals.get(a.scope, 0.0) + kg
+        pinned_run = db.query(InventoryRun).filter(InventoryRun.id == snapshot_id).first() if snapshot_id != "live-unfrozen" else None
+        if pinned_run and pinned_run.results:
+            for ln in pinned_run.results:
+                if can_read_fa(user, int(ln.get("faNo", 0))) and ln.get("kgCO2e") is not None:
+                    sc = ln.get("scope", "Scope 3")
+                    scope_totals[sc] = scope_totals.get(sc, 0.0) + float(ln["kgCO2e"])
+        else:
+            for a in acts:
+                d = a.data or {}
+                fac_dec, _gap, _src = resolve_activity_factor(d, ef_map)
+                if a.boundary_decision in ("full", "partial") and not d.get("isSharedReference") and fac_dec is not None:
+                    kg = float(d.get("referenceQty") or 0) * float(fac_dec) * (float(d.get("attributionSharePct") or 0) / 100.0)
+                    scope_totals[a.scope] = scope_totals.get(a.scope, 0.0) + kg
         total_t = sum(scope_totals.values()) / 1000.0
         titles = {
             "ioc": "Amdavad 2030 — IOC Carbon Footprint Report (Tables 6 & 7)",
             "gri": "Amdavad 2030 — ISO 20121:2024 + GRI Sustainability Disclosure",
             "scorecard": "Amdavad 2030 — Public Credibility & Legacy Scorecard",
         }
-        entity = (meta.data or {}).get("reportingEntity", "Amdavad 2030 OC") if meta else "Amdavad 2030 OC"
+        entity = meta_data.get("reportingEntity", "Amdavad 2030 OC")
         if format.lower() == "pdf":
-            content = _build_pdf_bytes(titles[kind], entity, total_t, len(acts), scope_totals, kind)
+            content = _build_pdf_bytes(titles[kind], entity, total_t, len(acts), scope_totals, kind, snapshot_id=snapshot_id)
             media = "application/pdf"
             fname = f"amdavad-2030-{kind}-report.pdf"
         else:
             md = [
                 f"# {titles[kind]}",
-                f"**Generated by Backend Engine** · **UTC:** {utcnow().strftime('%Y-%m-%d %H:%M')}",
+                f"**STATUS: SYNTHETIC DEMO / DRAFT — NOT INDEPENDENTLY VERIFIED**",
+                f"**Snapshot Run ID:** `{snapshot_id}` · **Generated (UTC):** {utcnow().strftime('%Y-%m-%d %H:%M')}",
                 f"**Reporting Entity:** {entity}",
                 f"**Total Countable Reference Inventory:** {total_t:.3f} tCO₂e ({len(acts)} records)",
                 "",

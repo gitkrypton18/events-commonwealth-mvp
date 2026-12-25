@@ -165,3 +165,98 @@ def test_p0c_p0d_negative_qty_actual_gap_factor_link_and_freeze_lock():
     finally:
         client.delete(f"/v1/activities/{aid}", headers=admin)
         client.delete(f"/v1/tool2/factors/{fid}", headers=admin)
+
+
+def test_p0_round2_ledger_csv_parity_audit_isolation_draft_factor_and_stages():
+    admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
+    catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
+
+    # 1. Audit log MUST NOT leak global fa_no=None entries to FA-scoped users!
+    cat_audit = client.get("/v1/audit", headers=catering).json()["entries"]
+    assert all(e["faNo"] == 8 for e in cat_audit)
+    cat_state_audit = client.get("/v1/state", headers=catering).json()["auditLog"]
+    assert all(e["detail"] is not None for e in cat_state_audit)
+    assert not any("INVENTORY_RUN_CREATED" in e["action"] or "REPORT_EXPORTED" in e["action"] for e in cat_state_audit)
+
+    # 2. CSV export MUST match Carbon Ledger factor resolution (10 * 4.0 = 40.0, NOT stale 1.0 -> 10.0!)
+    fid_ok = f"EF-PAR-{uuid.uuid4().hex[:4].upper()}"
+    fid_draft = f"EF-DRF-{uuid.uuid4().hex[:4].upper()}"
+    aid_ok = f"QA-PAR-{uuid.uuid4().hex[:4].upper()}"
+    aid_drf = f"QA-DRF-{uuid.uuid4().hex[:4].upper()}"
+    try:
+        client.post(
+            "/v1/tool2/factors",
+            json={"id": fid_ok, "stream": "Parity", "unit": "kg", "value": 4.0, "source": "QA", "geo": "Demo", "status": "Approved"},
+            headers=admin,
+        )
+        client.post(
+            "/v1/tool2/factors",
+            json={"id": fid_draft, "stream": "Draft Factor", "unit": "kg", "value": 9.0, "source": "QA", "geo": "Demo", "status": "Draft"},
+            headers=admin,
+        )
+        client.post(
+            "/v1/activities",
+            json={
+                "record": {
+                    "id": aid_ok, "faNo": 8, "activityName": "Parity Activity",
+                    "ownerName": "Catering Lead", "scope": "Scope 3", "boundaryDecision": "full",
+                    "initialQty": 20, "referenceQty": 10, "revisedQty": 8, "actualQty": 5,
+                    "unit": "kg", "factorId": fid_ok, "demoFactorKgPerUnit": 1.0, "attributionSharePct": 100,
+                }
+            },
+            headers=catering,
+        )
+        client.post(
+            "/v1/activities",
+            json={
+                "record": {
+                    "id": aid_drf, "faNo": 8, "activityName": "Draft Factor Activity",
+                    "ownerName": "Catering Lead", "scope": "Scope 3", "boundaryDecision": "full",
+                    "referenceQty": 10, "unit": "kg", "factorId": fid_draft, "demoFactorKgPerUnit": 1.0, "attributionSharePct": 100,
+                }
+            },
+            headers=catering,
+        )
+
+        # CSV export shows 40.0 kg (using live factorId 4.0, NOT embedded 1.0!)
+        csv_text = client.get("/v1/tool5/export/csv", headers=catering).text
+        parity_line = next(ln for ln in csv_text.splitlines() if ln.startswith(aid_ok + ","))
+        assert parity_line.endswith(",40.0")
+
+        # Draft factor MUST be GAP in run
+        rm = client.post("/v1/tool2/runs", json={"stage": "Reference", "scope2Method": "location"}, headers=catering).json()
+        rr = client.get(f"/v1/tool2/runs/{rm['id']}", headers=catering).json()["results"]
+        assert next(x for x in rr if x["id"] == aid_drf)["status"] == "GAP"
+
+        # Independent lifecycle stages: Initial=80, Reference=40, Revised=32, Actual=20
+        for st, expected in [("Initial", 80.0), ("Reference", 40.0), ("Revised", 32.0), ("Actual", 20.0)]:
+            sm = client.post("/v1/tool2/runs", json={"stage": st, "scope2Method": "location"}, headers=catering).json()
+            sr = client.get(f"/v1/tool2/runs/{sm['id']}", headers=catering).json()["results"]
+            assert next(x for x in sr if x["id"] == aid_ok)["kgCO2e"] == expected
+
+        # Freeze pins a real immutable frozenRunId and blocks CSV overwriting referenceQty (409)
+        frz = client.post("/v1/reference/freeze", headers=admin)
+        assert frz.status_code == 200
+        assert frz.json()["frozenRunId"].startswith("RUN-")
+        assert (
+            client.post(
+                "/v1/tool2/csv-commit",
+                json={"csvText": f"activity_id,qty,unit\n{aid_ok},99,kg\n", "field": "referenceQty"},
+                headers=admin,
+            ).status_code
+            == 409
+        )
+
+        # Markdown export references pinned frozenRunId
+        md = client.get("/v1/tool5/export/ioc?format=md", headers=admin).text
+        assert frz.json()["frozenRunId"] in md
+    finally:
+        client.delete(f"/v1/activities/{aid_ok}", headers=admin)
+        client.delete(f"/v1/activities/{aid_drf}", headers=admin)
+        client.delete(f"/v1/tool2/factors/{fid_ok}", headers=admin)
+        client.delete(f"/v1/tool2/factors/{fid_draft}", headers=admin)
+        # Unfreeze test DB flag cleanly
+        meta = client.get("/v1/state", headers=admin).json()["eventMeta"]
+        meta["referenceFrozen"] = False
+        meta.pop("frozenRunId", None)
+        client.put("/v1/event-meta", json=meta, headers=admin)

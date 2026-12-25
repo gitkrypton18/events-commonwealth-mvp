@@ -16,7 +16,7 @@ def list_audit(
     rows = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(limit).all()
     out = []
     for x in rows:
-        if user.role in ("admin", "reviewer", "leadership") or x.fa_no is None or can_read_fa(user, x.fa_no):
+        if user.role in ("admin", "reviewer", "leadership") or (x.fa_no is not None and can_read_fa(user, x.fa_no)):
             out.append({
                 "id": f"AUD-{x.id}",
                 "timestamp": x.at.strftime("%Y-%m-%d %H:%M") if x.at else "",

@@ -50,6 +50,32 @@ def _is_countable(a: Activity) -> bool:
     return a.boundary_decision in ("full", "partial") and not bool(d.get("isSharedReference"))
 
 
+def resolve_activity_factor(d: dict, ef_map: dict[str, EmissionFactor]) -> tuple[Decimal | None, str | None, str]:
+    """Single canonical factor resolver shared by Tool 2 engine AND Tool 5 exports.
+    Returns (factor_decimal_or_none, gap_reason_or_none, factor_id_label).
+    Rejects Draft factors and unit mismatches against the linked registry factor.
+    """
+    ef_id = str(d.get("factorId") or "").strip()
+    act_unit = str(d.get("unit") or "").strip().lower()
+    if ef_id:
+        ef_row = ef_map.get(ef_id)
+        if not ef_row:
+            return None, f"Linked factor '{ef_id}' not found in registry", ef_id
+        if str(ef_row.status or "").strip().lower() == "draft":
+            return None, f"Linked factor '{ef_id}' is Draft (not approved)", ef_id
+        ef_unit = str(ef_row.unit or "").strip().lower()
+        if act_unit and ef_unit and act_unit != ef_unit:
+            return None, f"Unit mismatch: activity '{act_unit}' vs factor '{ef_unit}'", ef_id
+        val = _d(ef_row.value)
+        if val < 0:
+            return None, f"Negative factor value on '{ef_id}'", ef_id
+        return val, None, ef_id
+    val = _d(d.get("demoFactorKgPerUnit", 0))
+    if val <= 0:
+        return None, "Missing approved factor", "none"
+    return val, None, "embedded"
+
+
 def _factor_out(f: EmissionFactor) -> dict:
     return {
         "id": f.id,
@@ -196,22 +222,20 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         d = a.data or {}
         if not _is_countable(a):
             continue
-        ef_id = str(d.get("factorId") or "").strip()
-        ef_row = ef_map.get(ef_id) if ef_id else None
-        factor = _d(ef_row.value) if ef_row is not None else _d(d.get("demoFactorKgPerUnit", 0))
-        if factor < 0 or (ef_row is None and factor == 0):
+        factor, gap_reason, used_factor_id = resolve_activity_factor(d, ef_map)
+        if factor is None:
             results.append({
                 "id": a.id,
                 "faNo": a.fa_no,
                 "activityName": d.get("activityName", a.id),
                 "scope": a.scope,
                 "status": "GAP",
-                "reason": "Missing approved factor",
+                "reason": gap_reason or "Missing approved factor",
                 "kgCO2e": None,
             })
             continue
 
-        # P0-C: NEVER silently substitute referenceQty when stage == Actual and actualQty is missing!
+        # P0-C: Distinct lifecycle stages — NEVER silently substitute referenceQty for Actual!
         if body.stage == "Actual":
             if d.get("actualQty") is None:
                 results.append({
@@ -225,6 +249,10 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
                 })
                 continue
             qty_raw = d.get("actualQty")
+        elif body.stage == "Initial":
+            qty_raw = d.get("initialQty") if d.get("initialQty") is not None else d.get("referenceQty", 0)
+        elif body.stage == "Revised":
+            qty_raw = d.get("revisedQty") if d.get("revisedQty") is not None else d.get("referenceQty", 0)
         else:
             qty_raw = d.get("referenceQty", 0)
 
@@ -387,6 +415,15 @@ def commit_csv(body: CsvCommitRequest, user: User = Depends(get_current_user), d
     if body.field not in ("actualQty", "referenceQty"):
         raise HTTPException(status_code=422, detail="field must be actualQty or referenceQty.")
 
+    # P0-D: Block referenceQty CSV overwrites when Reference Baseline is frozen!
+    if body.field == "referenceQty":
+        meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+        if meta and bool((meta.data or {}).get("referenceFrozen")):
+            raise HTTPException(
+                status_code=409,
+                detail="Reference baseline is frozen — CSV import cannot overwrite referenceQty.",
+            )
+
     lines = [ln.strip() for ln in body.csvText.strip().splitlines() if ln.strip()]
     if len(lines) < 2:
         raise HTTPException(status_code=422, detail="CSV requires header row plus at least 1 data row.")
@@ -427,6 +464,11 @@ def commit_csv(body: CsvCommitRequest, user: User = Depends(get_current_user), d
 
         d = dict(act.data or {})
         d[body.field] = qty_val
+        # P0-B: Demote approved records to draft when CSV alters quantities!
+        if act.status == "approved":
+            act.status = "draft"
+            d["status"] = "draft"
+            d["reviewNote"] = "Quantity updated via CSV import after approval — re-review required."
         act.data = d
         act.version += 1
         act.updated_by = user.name
