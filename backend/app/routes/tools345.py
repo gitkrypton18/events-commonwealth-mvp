@@ -18,7 +18,7 @@ from ..db import (
     get_db,
     utcnow,
 )
-from ..security import assert_admin, get_current_user
+from ..security import assert_admin, can_read_fa, get_current_user
 
 router = APIRouter(prefix="/v1", tags=["tools345"])
 
@@ -325,6 +325,7 @@ def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, sc
     story = [
         Paragraph("ENVIROWEALTH · AMDAVAD 2030 EVENT SUSTAINABILITY &amp; CARBON OS", ParagraphStyle("Kicker", parent=styles["Normal"], textColor=ew_green, fontSize=8, spaceAfter=4)),
         Paragraph(title, h_style),
+        Paragraph("<font color='#B45309'><b>STATUS: SYNTHETIC DEMO / DRAFT — NOT INDEPENDENTLY VERIFIED</b></font>", ParagraphStyle("Draft", parent=styles["Normal"], fontSize=9, spaceAfter=4)),
         Paragraph(
             f"Reporting Entity: <b>{entity}</b> &nbsp;|&nbsp; Report Type: <b>{kind.upper()}</b> &nbsp;|&nbsp; "
             f"Generated: <b>{utcnow().strftime('%Y-%m-%d %H:%M UTC')}</b> &nbsp;|&nbsp; Records: <b>{act_count}</b>",
@@ -386,13 +387,22 @@ def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, sc
     return buf.getvalue()
 
 
+def _safe_csv_cell(val) -> str:
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 @router.get("/tool5/export/{kind}")
 def export_report(kind: str, format: str = "md", user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if kind not in ("ioc", "gri", "scorecard", "csv"):
         raise HTTPException(status_code=404, detail="Unsupported report kind.")
 
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
-    acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
+    # P0-A: Enforce FA read scoping on ALL exports (no cross-FA CSV/report leakage!)
+    all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
+    acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
 
     if kind == "csv":
         buf = io.StringIO()
@@ -404,8 +414,22 @@ def export_report(kind: str, format: str = "md", user: User = Depends(get_curren
             fac = float(d.get("demoFactorKgPerUnit") or 0)
             share = float(d.get("attributionSharePct") or 0) / 100.0
             countable = a.boundary_decision in ("full", "partial") and not d.get("isSharedReference")
-            kg = round(qty * fac * share, 2) if (countable and fac > 0) else 0.0
-            w.writerow([a.id, a.fa_no, d.get("activityName", ""), a.scope, a.boundary_decision, a.status, a.owner_name, qty, d.get("actualQty", ""), d.get("unit", ""), fac, d.get("attributionSharePct", 0), kg])
+            kg = round(qty * fac * share, 2) if (countable and fac > 0) else ""
+            w.writerow([
+                _safe_csv_cell(a.id),
+                a.fa_no,
+                _safe_csv_cell(d.get("activityName", "")),
+                _safe_csv_cell(a.scope),
+                _safe_csv_cell(a.boundary_decision),
+                _safe_csv_cell(a.status),
+                _safe_csv_cell(a.owner_name),
+                qty,
+                "" if d.get("actualQty") is None else d.get("actualQty"),
+                _safe_csv_cell(d.get("unit", "")),
+                fac,
+                d.get("attributionSharePct", 0),
+                kg,
+            ])
         content = buf.getvalue().encode("utf-8")
         media = "text/csv; charset=utf-8"
         fname = "amdavad-2030-inventory-export.csv"

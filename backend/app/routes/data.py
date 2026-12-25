@@ -119,6 +119,18 @@ def create_activity(body: ActivityWrite, user: User = Depends(get_current_user),
     act_id = str(rec.get("id") or "").strip()
     if not act_id:
         raise HTTPException(status_code=422, detail="Activity id is required.")
+    # P0-B: Always force draft on creation (no self-approval)
+    rec["status"] = "draft"
+    rec.pop("reviewNote", None)
+    # P0-C: Reject negative quantities
+    for qf in ("referenceQty", "actualQty"):
+        qv = rec.get(qf)
+        if qv is not None:
+            try:
+                if float(qv) < 0:
+                    raise HTTPException(status_code=422, detail=f"{qf} cannot be negative.")
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"Invalid numeric value for {qf}.")
     if db.query(Activity).filter(Activity.id == act_id).first():
         raise HTTPException(status_code=409, detail=f"Activity {act_id} already exists.")
 
@@ -180,25 +192,50 @@ def update_activity(
         )
 
     rec = dict(body.record)
+    # P0-A: Check BOTH current FA and target FA so owners cannot reassign into unauthorized FAs
+    target_fa = int(rec.get("faNo") or act.fa_no)
+    assert_can_write_fa(user, target_fa)
+    # P0-C: Reject negative quantities
+    for qf in ("referenceQty", "actualQty"):
+        qv = rec.get(qf)
+        if qv is not None:
+            try:
+                if float(qv) < 0:
+                    raise HTTPException(status_code=422, detail=f"{qf} cannot be negative.")
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"Invalid numeric value for {qf}.")
+    # P0-D: Block referenceQty mutation after Reference Baseline is frozen
+    meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+    is_frozen = bool((meta.data or {}).get("referenceFrozen")) if meta else False
+    old_data = act.data or {}
+    if is_frozen and rec.get("referenceQty") != old_data.get("referenceQty"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Reference baseline is frozen — create a revised scenario/activity or update actualQty instead.",
+        )
+
     ev_count = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).count()
     validate_activity_rules(rec, evidence_count=ev_count)
     rec.pop("evidence", None)
     rec.pop("version", None)
 
-    act.fa_no = int(rec.get("faNo") or act.fa_no)
+    act.fa_no = target_fa
     act.scope = str(rec.get("scope") or act.scope)
     new_bd = str(rec.get("boundaryDecision") or act.boundary_decision)
-    boundary_changed = (
+    material_changed = (
         new_bd != act.boundary_decision
-        or rec.get("attributionSharePct") != (act.data or {}).get("attributionSharePct")
-        or act.scope != (act.data or {}).get("scope")
+        or rec.get("attributionSharePct") != old_data.get("attributionSharePct")
+        or act.scope != old_data.get("scope")
+        or rec.get("referenceQty") != old_data.get("referenceQty")
+        or rec.get("actualQty") != old_data.get("actualQty")
+        or rec.get("demoFactorKgPerUnit") != old_data.get("demoFactorKgPerUnit")
     )
     act.boundary_decision = new_bd
     act.owner_name = str(rec.get("ownerName") or act.owner_name).strip()
-    if act.status == "approved" and boundary_changed:
+    if act.status == "approved" and material_changed:
         act.status = "draft"
         rec["status"] = "draft"
-        rec["reviewNote"] = "Boundary modified after approval — re-review required (ISO 14064-3)."
+        rec["reviewNote"] = "Record modified after approval — re-review required (ISO 14064-3)."
     act.data = rec
     act.version += 1
     act.updated_by = user.name
@@ -207,7 +244,7 @@ def update_activity(
         actor_email=user.email,
         actor_name=user.name,
         fa_no=act.fa_no,
-        action="BOUNDARY_MODIFIED_REREVIEW" if boundary_changed else "ACTIVITY_UPDATED",
+        action="BOUNDARY_MODIFIED_REREVIEW" if material_changed else "ACTIVITY_UPDATED",
         target=act.id,
         detail=f"Updated to v{act.version} ({act.boundary_decision}, {act.scope})",
     ))
@@ -296,13 +333,23 @@ def upsert_register_decision(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # P0-A: Authorize against existing persisted row owner FA (and prefix if FA##-*)
+    row = db.query(RegisterDecision).filter(RegisterDecision.row_id == row_id).first()
+    if row:
+        assert_can_write_fa(user, row.fa_no)
+    derived_fa = body.faNo
+    if row_id.upper().startswith("FA"):
+        try:
+            derived_fa = int(row_id.split("-")[0][2:])
+        except ValueError:
+            pass
+    assert_can_write_fa(user, derived_fa)
     assert_can_write_fa(user, body.faNo)
     if not body.ownerName.strip():
         raise HTTPException(status_code=422, detail="No Owner, No Save: ownerName is required.")
     if body.boundaryDecision in ("excluded", "partial") and (not body.note.strip() or not body.evidenceRef.strip()):
         raise HTTPException(status_code=422, detail="Rationale and evidenceRef are required for Excluded/Partial.")
 
-    row = db.query(RegisterDecision).filter(RegisterDecision.row_id == row_id).first()
     if row:
         row.boundary_decision = body.boundaryDecision
         row.owner_name = body.ownerName.strip()

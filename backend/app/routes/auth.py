@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..db import AuditLog, User, get_db
+from ..db import AuditLog, SessionToken, User, get_db
 from ..security import (
     assert_admin,
     check_login_rate_limit,
@@ -172,6 +172,8 @@ def toggle_user_active(user_id: str, body: ToggleActiveRequest, user: User = Dep
     if target.id == user.id and not body.isActive:
         raise HTTPException(status_code=400, detail="Cannot deactivate your own active admin account.")
     target.is_active = body.isActive
+    if not body.isActive:
+        db.query(SessionToken).filter(SessionToken.user_id == target.id).delete()
     db.add(AuditLog(
         actor_email=user.email,
         actor_name=user.name,
@@ -193,6 +195,7 @@ def reset_user_password(user_id: str, body: ResetPasswordRequest, user: User = D
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
     target.password_hash = hash_password(body.newPassword)
+    db.query(SessionToken).filter(SessionToken.user_id == target.id).delete()
     db.add(AuditLog(
         actor_email=user.email,
         actor_name=user.name,

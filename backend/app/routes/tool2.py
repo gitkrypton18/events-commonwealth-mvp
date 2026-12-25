@@ -169,6 +169,9 @@ class RunRequest(BaseModel):
 
 @router.post("/runs")
 def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # P0-A: Read-only leadership role cannot persist global inventory runs
+    if user.role == "leadership":
+        raise HTTPException(status_code=403, detail="Leadership role is read-only and cannot persist calculation runs.")
     if body.stage not in ("Initial", "Reference", "Revised", "Actual"):
         raise HTTPException(status_code=422, detail="Invalid lifecycle stage.")
     if body.scope2Method not in ("location", "market"):
@@ -176,6 +179,9 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
 
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     buffer_pct = _d((meta.data or {}).get("uncertaintyBufferPct", 30)) if meta else _d(30)
+
+    # P0-C: Index live SQLite EmissionFactor rows so factorId-linked records pull approved versions
+    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
 
     all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
     acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
@@ -190,20 +196,41 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         d = a.data or {}
         if not _is_countable(a):
             continue
-        factor = _d(d.get("demoFactorKgPerUnit", 0))
-        if factor <= 0:
+        ef_id = str(d.get("factorId") or "").strip()
+        ef_row = ef_map.get(ef_id) if ef_id else None
+        factor = _d(ef_row.value) if ef_row is not None else _d(d.get("demoFactorKgPerUnit", 0))
+        if factor < 0 or (ef_row is None and factor == 0):
             results.append({
                 "id": a.id,
                 "faNo": a.fa_no,
                 "activityName": d.get("activityName", a.id),
                 "scope": a.scope,
                 "status": "GAP",
+                "reason": "Missing approved factor",
                 "kgCO2e": None,
             })
             continue
 
-        qty_raw = d.get("actualQty") if body.stage == "Actual" and d.get("actualQty") is not None else d.get("referenceQty", 0)
+        # P0-C: NEVER silently substitute referenceQty when stage == Actual and actualQty is missing!
+        if body.stage == "Actual":
+            if d.get("actualQty") is None:
+                results.append({
+                    "id": a.id,
+                    "faNo": a.fa_no,
+                    "activityName": d.get("activityName", a.id),
+                    "scope": a.scope,
+                    "status": "GAP",
+                    "reason": "Missing actualQty — reference estimate not substituted",
+                    "kgCO2e": None,
+                })
+                continue
+            qty_raw = d.get("actualQty")
+        else:
+            qty_raw = d.get("referenceQty", 0)
+
         qty = _d(qty_raw)
+        if qty < 0:
+            raise HTTPException(status_code=422, detail=f"Negative quantity rejected on {a.id}.")
         share = _d(d.get("attributionSharePct", 100)) / Decimal("100")
         kg = qty * factor * share
         if body.scope2Method == "market" and a.scope == "Scope 2":
@@ -277,9 +304,12 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
 @router.get("/runs")
 def list_inventory_runs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.query(InventoryRun).order_by(InventoryRun.created_at.desc()).limit(30).all()
-    return {
-        "runs": [
-            {
+    is_global = user.role in ("admin", "reviewer", "leadership")
+    out = []
+    for r in rows:
+        all_lines = r.results or []
+        if is_global:
+            out.append({
                 "id": r.id,
                 "stage": r.stage,
                 "scope2Method": r.scope2_method,
@@ -292,11 +322,31 @@ def list_inventory_runs(user: User = Depends(get_current_user), db: Session = De
                 "dqSummary": r.dq_summary,
                 "createdBy": r.created_by,
                 "createdAt": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
-                "lineCount": len(r.results or []),
-            }
-            for r in rows
-        ]
-    }
+                "lineCount": len(all_lines),
+            })
+        else:
+            # P0-A: Scoped users NEVER see global totals — derive strictly from permitted FA lines!
+            vis = [ln for ln in all_lines if can_read_fa(user, int(ln.get("faNo", 0)))]
+            if not vis:
+                continue
+            sc_total = round(sum(float(ln["kgCO2e"]) for ln in vis if ln.get("kgCO2e") is not None), 2)
+            sc_buf = round(sc_total * (1.0 + float(r.buffer_pct or 30.0) / 100.0), 2)
+            out.append({
+                "id": r.id,
+                "stage": r.stage,
+                "scope2Method": r.scope2_method,
+                "reTariffPct": r.re_tariff_pct,
+                "engineVersion": r.engine_version,
+                "totalKg": sc_total,
+                "bufferPct": r.buffer_pct,
+                "bufferKg": sc_buf,
+                "scopeTotals": {},
+                "dqSummary": {},
+                "createdBy": r.created_by,
+                "createdAt": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
+                "lineCount": len(vis),
+            })
+    return {"runs": out}
 
 
 @router.get("/runs/{run_id}")
@@ -304,18 +354,23 @@ def get_inventory_run_detail(run_id: str, user: User = Depends(get_current_user)
     r = db.query(InventoryRun).filter(InventoryRun.id == run_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Inventory run not found.")
+    is_global = user.role in ("admin", "reviewer", "leadership")
     visible_results = [ln for ln in (r.results or []) if can_read_fa(user, int(ln.get("faNo", 0)))]
+    if not is_global and not visible_results:
+        raise HTTPException(status_code=403, detail="Access denied: run contains no permitted Functional Areas.")
+    scoped_total = r.total_kg if is_global else round(sum(float(ln["kgCO2e"]) for ln in visible_results if ln.get("kgCO2e") is not None), 2)
+    scoped_buf = r.buffer_kg if is_global else round(scoped_total * (1.0 + float(r.buffer_pct or 30.0) / 100.0), 2)
     return {
         "id": r.id,
         "stage": r.stage,
         "scope2Method": r.scope2_method,
         "reTariffPct": r.re_tariff_pct,
         "engineVersion": r.engine_version,
-        "totalKg": r.total_kg,
+        "totalKg": scoped_total,
         "bufferPct": r.buffer_pct,
-        "bufferKg": r.buffer_kg,
-        "scopeTotals": r.scope_totals,
-        "dqSummary": r.dq_summary,
+        "bufferKg": scoped_buf,
+        "scopeTotals": r.scope_totals if is_global else {},
+        "dqSummary": r.dq_summary if is_global else {},
         "createdBy": r.created_by,
         "createdAt": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
         "results": visible_results,
