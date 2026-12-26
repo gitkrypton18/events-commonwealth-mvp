@@ -159,6 +159,7 @@ def update_factor(factor_id: str, body: FactorPayload, user: User = Depends(get_
     if body.value < 0:
         raise HTTPException(status_code=422, detail="Factor value cannot be negative.")
     old_val, old_unit, old_status = row.value, row.unit, row.status
+    old_src, old_geo = row.source, row.geo
     row.stream = body.stream.strip()
     row.unit = body.unit.strip()
     row.value = body.value
@@ -168,9 +169,9 @@ def update_factor(factor_id: str, body: FactorPayload, user: User = Depends(get_
     row.version += 1
     row.updated_by = user.name
     row.updated_at = utcnow()
-    # Defect 02 (P0): Material factor edit invalidates dependent submitted/approved activities!
+    # Defect 02 / Defect B (P0): Material factor edit (incl. source & geo) invalidates dependent approvals!
     demoted_ids = []
-    if old_val != row.value or old_unit != row.unit or old_status != row.status:
+    if old_val != row.value or old_unit != row.unit or old_status != row.status or old_src != row.source or old_geo != row.geo:
         linked_acts = db.query(Activity).filter(Activity.status.in_(("approved", "submitted"))).all()
         for act in linked_acts:
             d = dict(act.data or {})
@@ -209,6 +210,19 @@ def delete_factor(factor_id: str, user: User = Depends(get_current_user), db: Se
     row = db.query(EmissionFactor).filter(EmissionFactor.id == factor_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Factor not found.")
+    # Defect B (P0): Block destructive deletion of factors referenced by activities or saved runs!
+    for act in db.query(Activity).all():
+        if str((act.data or {}).get("factorId") or "").strip() == factor_id:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot delete factor '{factor_id}': still referenced by activity '{act.id}'. Retire it instead.",
+            )
+    for run in db.query(InventoryRun).all():
+        if any(str(ln.get("factorId") or "") == factor_id for ln in (run.results or [])):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot delete factor '{factor_id}': pinned inside historical run '{run.id}'. Retire it instead.",
+            )
     db.delete(row)
     db.add(AuditLog(actor_email=user.email, actor_name=user.name, fa_no=None, action="FACTOR_DELETED", target=factor_id, detail=row.stream))
     db.commit()
@@ -513,8 +527,13 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
                 snap_ready += 1
                 share_d = _d(ln.get("sharePct") or 100) / Decimal("100")
                 fac_d = _d(ln.get("factor") or 0)
+                act_kg_d = _d(live_act_qty) * fac_d * share_d
+                # Defect E (P1): Match snapshot's market-based Scope 2 RE adjustment for apples-to-apples comparison
+                if pinned_run.scope2_method == "market" and sc == "Scope 2":
+                    re_mult = Decimal("1") - (_d(max(0, min(100, pinned_run.re_tariff_pct))) / Decimal("100"))
+                    act_kg_d = act_kg_d * re_mult
                 snap_comp_ref += kg_d
-                snap_comp_act += _d(live_act_qty) * fac_d * share_d
+                snap_comp_act += act_kg_d
             hotspots.append({
                 "id": ln["id"],
                 "faNo": int(ln.get("faNo", 0)),
@@ -541,7 +560,7 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
             "engineVersion": pinned_run.engine_version,
             "referenceFrozen": bool(meta_data.get("referenceFrozen")),
             "frozenRunId": meta_data.get("frozenRunId"),
-            "frozenRunPolicy": meta_data.get("frozenRunPolicy", "working_draft"),
+            "frozenRunPolicy": run_meta.get("runPolicy", "working_draft"),
             "selectedRunId": pinned_run.id,
             "totalActivities": snap_total_cnt,
             "countableTotal": snap_total_cnt,

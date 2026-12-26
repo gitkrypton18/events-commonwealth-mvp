@@ -437,8 +437,8 @@ def upsert_checklist(
 def update_event_meta(body: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     assert_admin(user)
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
-    # P0-13: Protect baseline freeze fields — must go through dedicated POST /v1/reference/freeze!
-    protected_keys = ("referenceFrozen", "frozenRunId", "referenceFrozenAt", "referenceFrozenBy")
+    # P0-13 / Defect C: Protect ALL baseline freeze fields including frozenRunPolicy!
+    protected_keys = ("referenceFrozen", "frozenRunId", "frozenRunPolicy", "referenceFrozenAt", "referenceFrozenBy")
     clean = dict(body)
     if not meta:
         for k in protected_keys:
@@ -531,6 +531,7 @@ def unfreeze_reference(user: User = Depends(get_current_user), db: Session = Dep
         raise HTTPException(status_code=404, detail="Event meta not found.")
     data = dict(meta.data or {})
     prev_id = data.pop("frozenRunId", None)
+    data.pop("frozenRunPolicy", None)
     data["referenceFrozen"] = False
     meta.data = data
     meta.version += 1

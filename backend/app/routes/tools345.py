@@ -101,15 +101,37 @@ def apply_intervention_atomic(
     assert_can_write_fa(user, act.fa_no)
 
     d = dict(act.data or {})
-    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
-    fac, gap, fid = resolve_activity_factor(d, ef_map)
-    if fac is None:
-        raise HTTPException(status_code=422, detail=f"Cannot model intervention: {gap}")
+    # Defect A (P0): Require countable, non-excluded, non-shared activity with share > 0
+    if act.boundary_decision not in ("full", "partial") or bool(d.get("isSharedReference")):
+        raise HTTPException(status_code=422, detail="Cannot apply reduction intervention to an excluded, unresolved, or shared-reference activity.")
+    share_pct = float(d.get("attributionSharePct") or 0)
+    if share_pct <= 0:
+        raise HTTPException(status_code=422, detail="Activity attributionSharePct must be > 0%.")
 
-    ref_qty = float(d.get("referenceQty") or 0)
+    # Defect A (P0): Strictly read baseline from immutable InventoryRun when baselineRunId is supplied!
+    if body.baselineRunId:
+        base_run = db.query(InventoryRun).filter(InventoryRun.id == body.baselineRunId).first()
+        if not base_run:
+            raise HTTPException(status_code=404, detail=f"Baseline run '{body.baselineRunId}' not found.")
+        match_ln = next((ln for ln in (base_run.results or []) if ln.get("id") == act.id), None)
+        if not match_ln or match_ln.get("status") != "OK" or match_ln.get("kgCO2e") is None:
+            raise HTTPException(status_code=422, detail=f"Activity '{act.id}' is not an eligible calculated line in baseline run '{body.baselineRunId}'.")
+        ref_qty = float(match_ln.get("qty") or 0)
+        fac_val = float(match_ln.get("factor") or 0)
+        fid = str(match_ln.get("factorId") or "snapshot")
+        share = float(match_ln.get("sharePct") or share_pct) / 100.0
+        baseline_kg = round(float(match_ln["kgCO2e"]), 2)
+    else:
+        ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+        fac, gap, fid = resolve_activity_factor(d, ef_map)
+        if fac is None:
+            raise HTTPException(status_code=422, detail=f"Cannot model intervention: {gap}")
+        ref_qty = float(d.get("referenceQty") or 0)
+        fac_val = float(fac)
+        share = share_pct / 100.0
+        baseline_kg = round(ref_qty * fac_val * share, 2)
+
     revised_qty = round(ref_qty * (1.0 - body.reductionPct / 100.0), 4)
-    share = float(d.get("attributionSharePct") or 100) / 100.0
-    baseline_kg = round(ref_qty * float(fac) * share, 2)
 
     d["revisedQty"] = revised_qty
     if act.status in ("approved", "submitted"):

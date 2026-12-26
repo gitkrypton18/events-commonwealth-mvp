@@ -268,22 +268,43 @@ export default function Tool2Ledger({
   }, [state.activities, currentUser]);
 
   const countable = visible.filter(isCountable);
-  // Defect 03 (P0): Resolve live SQLite factorId value for preview parity with backend!
+  // Defect D (P1): Single canonical preview factor resolver matching backend status/unit rules
+  const resolvePreviewFactor = (a: (typeof visible)[number]): { value: number; id: string } | null => {
+    const fid = (a as unknown as { factorId?: string }).factorId;
+    if (fid) {
+      const ef = factors.find((f) => f.id === fid);
+      if (!ef) return null;
+      const st = ef.status.toLowerCase();
+      if (st !== "approved" && st !== "approved (demo)") return null;
+      if (ef.unit.toLowerCase() !== (a.unit || "").toLowerCase()) return null;
+      return { value: ef.value, id: ef.id };
+    }
+    return a.demoFactorKgPerUnit > 0 ? { value: a.demoFactorKgPerUnit, id: "embedded" } : null;
+  };
   const adjustedKg = (a: (typeof visible)[number]) => {
     if (!isCountable(a)) return 0;
-    const fid = (a as unknown as { factorId?: string }).factorId;
-    const ef = fid ? factors.find((f) => f.id === fid) : undefined;
-    const base = ef ? a.referenceQty * ef.value * (a.attributionSharePct / 100) : calcReferenceKg(a);
+    const rf = resolvePreviewFactor(a);
+    if (!rf) return 0;
+    const base = a.referenceQty * rf.value * (a.attributionSharePct / 100);
     if (scope2Method === "market" && a.scope === "Scope 2") {
       return Number((base * (1 - reTariffPct / 100)).toFixed(2));
     }
     return base;
   };
+  const resolvedActualKg = (a: (typeof visible)[number]): number | null => {
+    if (!isCountable(a) || a.actualQty === null || a.actualQty === undefined) return null;
+    const rf = resolvePreviewFactor(a);
+    if (!rf) return null;
+    const base = a.actualQty * rf.value * (a.attributionSharePct / 100);
+    return scope2Method === "market" && a.scope === "Scope 2"
+      ? Number((base * (1 - reTariffPct / 100)).toFixed(2))
+      : base;
+  };
   const totalRef = countable.reduce((s, a) => s + adjustedKg(a), 0);
   const withBuffer = totalRef * (1 + bufferPct / 100);
   const cateringTotal = state.activities
     .filter((a) => a.faNo === 8 && isCountable(a))
-    .reduce((s, a) => s + calcReferenceKg(a), 0);
+    .reduce((s, a) => s + adjustedKg(a), 0);
 
   // 2A CSV Dry-Run Validation
   const csvResults = useMemo(() => {
@@ -556,15 +577,16 @@ export default function Tool2Ledger({
               <tbody className="divide-y divide-[#DCE9E0]/60">
                 {visible.map((a) => {
                   const refKg = adjustedKg(a);
-                  const actKg = calcActualKg(a);
+                  const actKg = resolvedActualKg(a);
+                  const rf = resolvePreviewFactor(a);
                   const diff = actKg !== null ? actKg - refKg : null;
                   return (
                     <tr key={a.id} className="hover:bg-[#F8FBF6]">
                       <td className="py-2.5 px-3">
                         <div className="font-semibold text-[#102A2A]">{a.activityName}</div>
                         <div className="text-[10px] text-[#526B63]">
-                          {isCountable(a) && a.demoFactorKgPerUnit > 0
-                            ? `${a.referenceQty} ${a.unit} × ${a.demoFactorKgPerUnit} × ${a.attributionSharePct}%`
+                          {isCountable(a) && rf
+                            ? `${a.referenceQty} ${a.unit} × ${rf.value} (${rf.id}) × ${a.attributionSharePct}%`
                             : a.factorLabel}
                         </div>
                       </td>
