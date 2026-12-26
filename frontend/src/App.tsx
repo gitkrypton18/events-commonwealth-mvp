@@ -33,6 +33,7 @@ export default function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [showWalkthrough, setShowWalkthrough] = useState(false);
   const [showUsersModal, setShowUsersModal] = useState(false);
+  const [advancedMode, setAdvancedMode] = useState(false);
   const store = useAppStore(authedBackend);
 
   useEffect(() => {
@@ -62,7 +63,7 @@ export default function App() {
     }
   }, [currentUser.role, activeTool, allowedKeys]);
 
-  // Login-first gate modeled on CCTS-VERSION-2.0
+  // Login-first gate enterprise architecture
   if (checkingAuth) {
     return (
       <div className="min-h-screen bg-ew-grid flex items-center justify-center">
@@ -79,7 +80,7 @@ export default function App() {
           setCurrentUser(u);
           setAuthedBackend(true);
           setOfflineBypass(false);
-          setActiveTool("overview");
+          setActiveTool(u.role === "data_entry" ? "tool2" : "overview");
         }}
         onOfflineExplore={() => {
           setOfflineBypass(true);
@@ -89,11 +90,13 @@ export default function App() {
     );
   }
 
-  // Step-by-step completion indicators (CCTS-style calm progress dots)
+  // Step-by-step completion indicators (structured calm progress dots)
   const approvedScenarios = store.state.scenarios.filter(
     (s) => s.status === "Approved" || s.status === "In Progress" || s.status === "Completed"
   ).length;
-  const approvedActs = store.state.activities.filter((a) => a.status === "approved").length;
+  const approvedActs = store.state.activities.filter((a) =>
+    ["approved", "fa_approved", "verified"].includes(a.status)
+  ).length;
 
   const workflowSteps: Array<{
     key: ToolKey;
@@ -106,35 +109,35 @@ export default function App() {
       {
         key: "tool1" as ToolKey,
         stepNum: 1,
-        label: "Boundary & Plan",
-        hint: `${store.state.activities.length} sources mapped`,
+        label: "Plan Activities",
+        hint: `${store.state.activities.length} added`,
         status: (store.state.activities.length > 0 ? "done" : "idle") as "done" | "part" | "idle",
       },
       {
         key: "tool2" as ToolKey,
         stepNum: 2,
-        label: "Carbon Ledger",
-        hint: store.state.eventMeta.referenceFrozen ? "Baseline frozen" : "Initial & Reference",
+        label: "Enter Bills",
+        hint: store.state.eventMeta.referenceFrozen ? "Baseline locked" : "Readings & proofs",
         status: (store.state.eventMeta.referenceFrozen ? "done" : "part") as "done" | "part" | "idle",
       },
       {
         key: "tool3" as ToolKey,
         stepNum: 3,
-        label: "Reduction Plan",
+        label: "Cut Emissions",
         hint: `${approvedScenarios} active action(s)`,
         status: (approvedScenarios >= 2 ? "done" : approvedScenarios > 0 ? "part" : "idle") as "done" | "part" | "idle",
       },
       {
         key: "tool4" as ToolKey,
         stepNum: 4,
-        label: "Procurement & Data",
-        hint: "Bids & supplier actuals",
+        label: "Suppliers",
+        hint: "Bids & actuals",
         status: "part" as "done" | "part" | "idle",
       },
       {
         key: "tool5" as ToolKey,
         stepNum: 5,
-        label: "Audit & Reports",
+        label: "Verify & Reports",
         hint: `${approvedActs} approved · PDF`,
         status: (approvedActs > 0 ? "part" : "idle") as "done" | "part" | "idle",
       },
@@ -142,17 +145,17 @@ export default function App() {
   ).filter((s) => allowedKeys.includes(s.key));
 
   const pageTitleMap: Record<ToolKey, { kicker: string; title: string }> = {
-    overview: { kicker: "Executive Overview", title: "Dashboard & Benchmarks" },
-    tool1: { kicker: "Step 1 of 5", title: "Boundary, Ownership & Monitoring Plan" },
-    tool2: { kicker: "Step 2 of 5", title: "4-Stage Carbon Ledger & Factor Registry" },
-    tool3: { kicker: "Step 3 of 5", title: "Reduce-First Abatement Simulator" },
-    tool4: { kicker: "Step 4 of 5", title: "Sustainable Procurement & Supplier Data" },
-    tool5: { kicker: "Step 5 of 5", title: "CRCAP Legacy & Audit Vault" },
+    overview: { kicker: "Home", title: "Amdavad 2030 Carbon Overview" },
+    tool1: { kicker: "Step 1 of 5", title: "Plan Activities & Assign Owners" },
+    tool2: { kicker: "Step 2 of 5", title: "Enter Bills, Readings & Proofs" },
+    tool3: { kicker: "Step 3 of 5", title: "Plan Emission Reductions" },
+    tool4: { kicker: "Step 4 of 5", title: "Suppliers & Circular Reuse" },
+    tool5: { kicker: "Step 5 of 5", title: "Verification & Final Reports" },
   };
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-ew-grid">
-      {/* Calm, sticky 252px sidebar modeled on CCTS-VERSION-2.0 */}
+      {/* Calm, sticky 252px sidebar enterprise architecture */}
       <aside className="lg:w-[252px] lg:sticky lg:top-0 lg:h-screen bg-white border-b lg:border-b-0 lg:border-r border-[#DCE9E0] flex flex-col shrink-0 no-print overflow-y-auto px-3 py-4">
         {/* Brand */}
         <div className="px-2 pb-4 border-b border-[#DCE9E0]">
@@ -166,7 +169,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Clean `who` identity block (CCTS style) */}
+        {/* Clean `who` identity block (carbon compliance style) */}
         <div className="px-2 py-3 border-b border-[#DCE9E0] space-y-0.5">
           <div className="text-[13px] font-bold text-[#0F3D2E] leading-snug">{currentUser.name}</div>
           <div className="text-[11px] text-[#526B63]">{currentUser.roleLabel}</div>
@@ -266,6 +269,23 @@ export default function App() {
 
         {/* Minimal Footer */}
         <div className="pt-3 border-t border-[#DCE9E0] space-y-1.5">
+          {currentUser.role !== "data_entry" && (
+            <button
+              type="button"
+              onClick={() => setAdvancedMode((v) => !v)}
+              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[11.5px] font-semibold border transition-colors ${
+                advancedMode
+                  ? "bg-[#0F3D2E] text-white border-[#0F3D2E]"
+                  : "bg-[#F8FBF6] text-[#0F3D2E] border-[#DCE9E0] hover:border-[#22A652]"
+              }`}
+              title="Toggle reference sheets, Excel matrix, GHG codes, CSV dry-run and advanced Chapter 9 fields"
+            >
+              <span>{advancedMode ? "View: Advanced / Full" : "View: Simple Mode"}</span>
+              <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${advancedMode ? "bg-white/20" : "bg-[#D9F0DC] text-[#0F3D2E]"}`}>
+                {advancedMode ? "ON" : "OFF"}
+              </span>
+            </button>
+          )}
           {authedBackend && currentUser.role === "admin" && (
             <button
               onClick={() => setShowUsersModal(true)}
@@ -332,13 +352,20 @@ export default function App() {
           )}
 
           {activeTool === "overview" && (
-            <OverviewView state={store.state} currentUser={currentUser} onNavigate={setActiveTool} />
+            <OverviewView
+              state={store.state}
+              currentUser={currentUser}
+              onNavigate={setActiveTool}
+              allowedKeys={allowedKeys}
+            />
           )}
 
           {activeTool === "tool1" && (
             <Tool1Hub
               state={store.state}
               currentUser={currentUser}
+              advancedMode={advancedMode}
+              onToggleAdvanced={() => setAdvancedMode((v) => !v)}
               onUpsertActivity={(rec, isNew) => store.upsertActivity(rec, currentUser.name, isNew)}
               onDeleteActivity={(id) => store.deleteActivity(id, currentUser.name)}
               onAddEvidence={(actId, ev, file) => store.addEvidence(actId, ev, currentUser.name, file)}
@@ -353,6 +380,7 @@ export default function App() {
                 store.setRegisterDecision(id, dec, owner, note, ev, currentUser.name)
               }
               onUpdateEventMeta={(meta) => store.updateEventMeta(meta, currentUser.name)}
+              onRefreshState={() => void store.refreshFromBackend()}
             />
           )}
 
@@ -360,6 +388,8 @@ export default function App() {
             <Tool2Ledger
               state={store.state}
               currentUser={currentUser}
+              advancedMode={advancedMode}
+              onToggleAdvanced={() => setAdvancedMode((v) => !v)}
               onFreezeReference={() => store.freezeReference(currentUser.name)}
               onRefreshState={() => void store.refreshFromBackend()}
             />

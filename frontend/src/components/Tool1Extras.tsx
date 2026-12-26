@@ -204,7 +204,7 @@ export function MaterialityMatrix({ activities }: { activities: ActivityRecord[]
             ISO 14064-1 Carbon Hotspot Materiality Matrix
           </h2>
           <p className="text-xs text-[#526B63]">
-            Plots <strong>Carbon Impact (1–5)</strong> × <strong>OCOG Influence (1–5)</strong>, flagging <strong>Stakeholder Interest</strong>. Blocks silently excluding material indirect sources.
+            Plots <strong>Carbon Impact (1–5)</strong> × <strong>OC (Organising Committee) Influence (1–5)</strong>, flagging <strong>Stakeholder Interest</strong>. Blocks silently excluding material indirect sources.
           </p>
         </div>
         <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">
@@ -313,7 +313,7 @@ export function Category29Checklist({
   const defaultFor = (id: string, defaultFa: string): CategoryChecklistItem => ({
     iocCategoryId: id,
     status: id === "1.1" || id === "1.10" || id === "1.17" ? "Mapped" : id === "1.2" || id === "1.13" || id === "1.16" ? "In Scoping" : "Not Started",
-    responsibilitySphere: id.startsWith("3.") ? "Not Owned" : id.startsWith("2.") ? "Shared" : "OCOG",
+    responsibilitySphere: id.startsWith("3.") ? "Not Owned" : id.startsWith("2.") ? "Shared" : "OC",
     assignedFaOwner: defaultFa,
     allocationRule: id.startsWith("2.") ? "Apply IOC Table 30 legacy rule" : "Canonical source once — no double count",
     updatedAt: "2026-12-25",
@@ -383,7 +383,7 @@ export function Category29Checklist({
                       }
                       className="rounded-lg border border-[#DCE9E0] px-2 py-1 text-[11px] bg-white"
                     >
-                      <option value="OCOG">OCOG</option>
+                      <option value="OC">OC (Organising Committee)</option>
                       <option value="Shared">Shared</option>
                       <option value="Delivery Partner">Delivery Partner</option>
                       <option value="Not Owned">Not Owned</option>

@@ -184,7 +184,9 @@ export default function Tool4Procurement({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DCE9E0]/60">
-                {visible.filter(isCountable).map((a) => (
+                {visible.filter(isCountable).map((a) => {
+                  const isLocked = ["fa_approved", "approved", "verified"].includes(a.status) || Boolean(a.isLocked);
+                  return (
                   <tr key={a.id} className="hover:bg-[#F8FBF6]">
                     <td className="py-3 px-3">
                       <div className="font-semibold text-[#102A2A]">{a.activityName}</div>
@@ -195,6 +197,7 @@ export default function Tool4Procurement({
                       <input
                         type="number"
                         step="any"
+                        disabled={isLocked}
                         value={a.actualQty ?? ""}
                         onChange={(e) =>
                           onUpsertActivity(
@@ -203,21 +206,26 @@ export default function Tool4Procurement({
                           )
                         }
                         placeholder="Enter actual"
-                        className="w-28 rounded-lg border border-[#DCE9E0] px-2.5 py-1.5"
+                        className="w-28 rounded-lg border border-[#DCE9E0] px-2.5 py-1.5 disabled:bg-slate-100 disabled:text-slate-500"
                       />{" "}
                       <span className="text-[#526B63]">{a.unit}</span>
                     </td>
                     <td className="py-3 px-3"><StatusBadge status={a.status} /></td>
                     <td className="py-3 px-3 text-right">
-                      <button
-                        onClick={() => onUpdateStatus(a.id, "submitted", "Submitted supplier actuals for Tool 5 MRV review.")}
-                        className="px-3 py-1.5 rounded-lg bg-[#0F3D2E] text-white text-[11px] font-semibold hover:bg-[#175742]"
-                      >
-                        Submit for Review
-                      </button>
+                      {isLocked ? (
+                        <span className="text-[11px] font-semibold text-[#526B63]">Locked</span>
+                      ) : (
+                        <button
+                          onClick={() => onUpdateStatus(a.id, "submitted", "Submitted supplier actuals for Tool 5 MRV review.")}
+                          className="px-3 py-1.5 rounded-lg bg-[#0F3D2E] text-white text-[11px] font-semibold hover:bg-[#175742]"
+                        >
+                          Submit for Review
+                        </button>
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

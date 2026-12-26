@@ -356,10 +356,10 @@ export default function Tools2to5Preview({
         </div>
         <div className="ew-card p-4 border-amber-200 bg-amber-50/50 space-y-1">
           <div className="font-heading font-bold text-amber-900 flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5" /> CCTS &amp; Green Credit Caveat
+            <AlertTriangle className="w-3.5 h-3.5" /> carbon compliance &amp; Green Credit Caveat
           </div>
           <p className="text-amber-900/80">
-            Voluntary buy-and-retire of India&apos;s <strong>CCTS CCCs</strong> is not yet confirmed (trading expected Mar–Apr 2027). <strong>Green Credits ≠ carbon offsets</strong>.
+            Voluntary buy-and-retire of India&apos;s <strong>voluntary carbon credits</strong> is not yet confirmed (trading expected Mar–Apr 2027). <strong>Green Credits ≠ carbon offsets</strong>.
           </p>
         </div>
         <div className="ew-card p-4 border-sky-200 bg-sky-50/50 space-y-1">

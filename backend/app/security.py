@@ -108,13 +108,26 @@ def user_public(u: User) -> dict:
         "role": u.role,
         "roleLabel": u.role_label,
         "assignedFaNos": list(u.assigned_fa_nos or []),
+        "assignedStreamIds": list(getattr(u, "assigned_stream_ids", None) or []),
         "initials": u.initials,
     }
 
 
 def can_read_fa(user: User, fa_no: int) -> bool:
-    if user.role in ("admin", "reviewer", "leadership"):
+    if user.role in ("admin", "reviewer", "tech_reviewer", "leadership"):
         return True
+    return fa_no in (user.assigned_fa_nos or [])
+
+
+def can_access_activity(user: User, act_id: str, fa_no: int, data: dict | None = None) -> bool:
+    if user.role in ("admin", "reviewer", "tech_reviewer", "leadership"):
+        return True
+    if user.role == "data_entry":
+        assigned_streams = set(getattr(user, "assigned_stream_ids", None) or [])
+        if act_id in assigned_streams:
+            return True
+        de_email = str((data or {}).get("dataEntryEmail") or "").strip().lower()
+        return bool(de_email and de_email == user.email.lower())
     return fa_no in (user.assigned_fa_nos or [])
 
 
@@ -129,12 +142,41 @@ def assert_can_write_fa(user: User, fa_no: int) -> None:
     )
 
 
+def assert_can_write_activity(user: User, act_id: str, fa_no: int, data: dict | None = None) -> None:
+    if user.role == "admin":
+        return
+    if user.role == "data_entry" and can_access_activity(user, act_id, fa_no, data):
+        return
+    assert_can_write_fa(user, fa_no)
+
+
+def assert_can_fa_approve(user: User, fa_no: int) -> None:
+    """Item 5: Functional Area Owner (or Admin) performs internal FA approval before external verification."""
+    if user.role == "admin":
+        return
+    if user.role == "fa_owner" and fa_no in (user.assigned_fa_nos or []):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Only the Functional Area Owner for FA {fa_no:02d} or Sustainability Admin can grant internal FA approval.",
+    )
+
+
+def assert_can_tech_review(user: User) -> None:
+    if user.role in ("admin", "tech_reviewer", "reviewer"):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Technical Reviewer or Admin authority required.",
+    )
+
+
 def assert_can_review(user: User) -> None:
     if user.role in ("admin", "reviewer"):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="Only Reviewer or Sustainability Admin can approve or return submissions.",
+        detail="Only External ISO 14064-3 Verifier or Sustainability Admin can complete external verification.",
     )
 
 

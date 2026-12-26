@@ -40,6 +40,8 @@ export default function Tool5AuditVault({
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [availableRuns, setAvailableRuns] = useState<Array<{ id: string; stage: string; totalKg: number; createdAt: string }>>([]);
   const [selectedRunId, setSelectedRunId] = useState<string>("");
+  const [verifierQueuePolicy, setVerifierQueuePolicy] = useState<string>("");
+  const [verifierIds, setVerifierIds] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     if (!getStoredToken()) return;
@@ -58,10 +60,20 @@ export default function Tool5AuditVault({
         if (!cancelled) setAvailableRuns(res.runs || []);
       })
       .catch(() => {});
+    if (canReview(currentUser)) {
+      api
+        .getVerifierQueue()
+        .then((vq) => {
+          if (cancelled) return;
+          setVerifierQueuePolicy(vq.queuePolicy);
+          setVerifierIds(new Set(vq.records.map((r) => r.id)));
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
     };
-  }, [currentUser.id]);
+  }, [currentUser.id, state.activities]);
 
   const handleAddRegistry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,9 +134,17 @@ export default function Tool5AuditVault({
   };
 
   const visible = useMemo(() => {
-    if (currentUser.assignedFaNos.length === 0) return state.activities;
-    return state.activities.filter((a) => currentUser.assignedFaNos.includes(a.faNo));
-  }, [state.activities, currentUser]);
+    let base = currentUser.assignedFaNos.length === 0
+      ? state.activities
+      : state.activities.filter((a) => currentUser.assignedFaNos.includes(a.faNo));
+    // Item 5: External ISO 14064-3 Verifier ONLY sees FA-approved locked (or verified) records!
+    if (currentUser.role === "reviewer") {
+      base = verifierIds
+        ? base.filter((a) => verifierIds.has(a.id))
+        : base.filter((a) => ["fa_approved", "approved", "verified"].includes(a.status));
+    }
+    return base;
+  }, [state.activities, currentUser, verifierIds]);
 
   const scopeSummary = summarizeByScope(state.activities);
   const totalRefKg = state.activities.reduce((s, a) => s + calcReferenceKg(a), 0);
@@ -151,7 +171,7 @@ export default function Tool5AuditVault({
       "- Gold Coast 2018: 1,667 tCO₂-e diesel · 932 tCO₂-e landfilled waste (5 streams)",
       "",
       "## Guardrails",
-      "- Voluntary buy-and-retire of India's CCTS CCCs is NOT yet confirmed (trading expected Mar–Apr 2027).",
+      "- Residual carbon credit retirements require verified registry serial numbers and corresponding adjustment disclosure.",
       "- Green Credits are NOT carbon offsets and are segregated into the Legacy/CSR layer.",
     ].join("\n");
     const blob = new Blob([md], { type: "text/markdown" });
@@ -214,9 +234,16 @@ export default function Tool5AuditVault({
         <div className="space-y-4">
           <div className="ew-card p-5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-heading text-base font-bold text-[#0F3D2E]">
-                ISO 14064-3 Assurance Queue ({visible.length} records)
-              </h2>
+              <div>
+                <h2 className="font-heading text-base font-bold text-[#0F3D2E]">
+                  External ISO 14064-3 Audit Queue ({visible.length} records)
+                </h2>
+                {verifierQueuePolicy === "fa_approved_only" && (
+                  <p className="text-[11px] text-[#22A652] font-semibold">
+                    Internal Approval Gate Active: Unapproved internal drafts are withheld. Only FA-approved locked records appear here.
+                  </p>
+                )}
+              </div>
               <div className="flex gap-1.5 text-[11px]">
                 {[
                   { k: "all" as const, label: "All Records" },
@@ -257,26 +284,38 @@ export default function Tool5AuditVault({
                   </div>
                 </div>
                 {canReview(currentUser) ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      value={reviewNotes[a.id] ?? ""}
-                      onChange={(e) => setReviewNotes((p) => ({ ...p, [a.id]: e.target.value }))}
-                      placeholder="Reviewer note..."
-                      className="rounded-lg border border-[#DCE9E0] px-2.5 py-1.5 bg-white w-40"
-                    />
-                    <button
-                      onClick={() => onUpdateStatus(a.id, "approved", reviewNotes[a.id] || `Approved by ${currentUser.name}`)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#22A652] text-white font-semibold"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-                    </button>
-                    <button
-                      onClick={() => onUpdateStatus(a.id, "returned", reviewNotes[a.id] || "Returned for additional evidence.")}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" /> Return
-                    </button>
-                  </div>
+                  a.status === "verified" ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#22A652] px-3 py-1.5 rounded-lg bg-[#D9F0DC]/60 border border-[#22A652]/30">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Verified &amp; Locked
+                    </span>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        value={reviewNotes[a.id] ?? ""}
+                        onChange={(e) => setReviewNotes((p) => ({ ...p, [a.id]: e.target.value }))}
+                        placeholder="Reviewer note..."
+                        className="rounded-lg border border-[#DCE9E0] px-2.5 py-1.5 bg-white w-40"
+                      />
+                      <button
+                        onClick={() =>
+                          onUpdateStatus(
+                            a.id,
+                            currentUser.role === "reviewer" || a.status === "fa_approved" ? "verified" : "approved",
+                            reviewNotes[a.id] || `Verified by ${currentUser.name}`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#22A652] text-white font-semibold"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> {currentUser.role === "reviewer" || a.status === "fa_approved" ? "Verify" : "Approve"}
+                      </button>
+                      <button
+                        onClick={() => onUpdateStatus(a.id, "returned", reviewNotes[a.id] || "Returned for additional evidence.")}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Return
+                      </button>
+                    </div>
+                  )
                 ) : (
                   <span className="text-[11px] font-semibold text-[#526B63] px-2.5 py-1 rounded-lg bg-white border border-[#DCE9E0]">
                     Read-only view
@@ -308,8 +347,7 @@ export default function Tool5AuditVault({
           <div className="ew-card p-4 bg-amber-50/60 border-amber-300 flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-amber-900">Strict Claim Segregation Rule:</strong> Voluntary buy-and-retire of India&apos;s{" "}
-              <strong>CCTS CCCs</strong> is <strong>not yet confirmed</strong> (trading expected Mar–Apr 2027).{" "}
+              <strong className="text-amber-900">Strict Claim Segregation Rule:</strong> Residual carbon credit retirements require independent registry serial numbers and corresponding adjustment disclosure.{" "}
               <strong>Green Credits</strong> are non-tradable plantation units and must <strong>never</strong> appear in a tCO₂e offset claim.
             </div>
           </div>

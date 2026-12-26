@@ -64,7 +64,7 @@ export default function EntryGate({
     <div className="min-h-screen bg-ew-grid flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-[440px]">
         <div className="bg-white rounded-2xl border border-[#DCE9E0] shadow-[0_12px_40px_rgba(15,61,46,0.08)] overflow-hidden">
-          {/* Calm CCTS-style brand top stripe */}
+          {/* Calm structured brand top stripe */}
           <div className="h-1.5 bg-gradient-to-r from-[#22A652] via-[#178846] to-[#0F3D2E]" />
 
           <div className="p-7 sm:p-8 space-y-5">
@@ -84,7 +84,7 @@ export default function EntryGate({
               </div>
             </div>
 
-            {/* Clean 3-tab role selector modeled on CCTS-VERSION-2.0 */}
+            {/* Clean 3-tab role selector enterprise architecture */}
             <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F8FBF6] border border-[#DCE9E0]">
               {(["admin", "fa", "reviewer"] as RoleTab[]).map((tab) => {
                 const active = roleTab === tab;

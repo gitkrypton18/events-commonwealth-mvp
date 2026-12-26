@@ -32,9 +32,10 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     designation: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     authority_scope: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    role: Mapped[str] = mapped_column(String(48), nullable=False)  # admin|reviewer|leadership|fa_owner|partner_multi
+    role: Mapped[str] = mapped_column(String(48), nullable=False)  # admin|reviewer|tech_reviewer|leadership|fa_owner|partner_multi|data_entry
     role_label: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     assigned_fa_nos: Mapped[list[int]] = mapped_column(JSON, nullable=False, default=list)
+    assigned_stream_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     initials: Mapped[str] = mapped_column(String(8), nullable=False, default="EW")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -145,6 +146,7 @@ class InventoryRun(Base):
     re_tariff_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     engine_version: Mapped[str] = mapped_column(String(32), nullable=False, default="ew-cwg-engine-1.0.0")
     total_kg: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    biogenic_kg: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     buffer_pct: Mapped[float] = mapped_column(Float, nullable=False, default=30.0)
     buffer_kg: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     scope_totals: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
@@ -225,6 +227,64 @@ class EmissionFactor(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+# ==================== ITEM 3: TRUE NESTED TOOL 1 HIERARCHY ====================
+# Functional Area (1) -> Activities (Many) -> Emission Sources (Many) -> Source Streams (Many) -> Metering Methods (Many)
+class Tool1EmissionSource(Base):
+    __tablename__ = "tool1_emission_sources"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    activity_id: Mapped[str] = mapped_column(String(64), ForeignKey("activities.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    equipment_type: Mapped[str] = mapped_column(String(128), nullable=False, default="Equipment / Asset")
+    ownership_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="purchased")  # purchased | rented
+    asset_life_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    event_used_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    event_uses: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_uses: Mapped[float | None] = mapped_column(Float, nullable=True)
+    location: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Tool1SourceStream(Base):
+    __tablename__ = "tool1_source_streams"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    emission_source_id: Mapped[str] = mapped_column(String(64), ForeignKey("tool1_emission_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    activity_id: Mapped[str] = mapped_column(String(64), ForeignKey("activities.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    stream_type: Mapped[str] = mapped_column(String(48), nullable=False, default="material")  # fuel|electricity|material|refrigerant|transport|waste|spend
+    unit: Mapped[str] = mapped_column(String(64), nullable=False, default="kg")
+    factor_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    is_biogenic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_large_hydro: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    re_cert_type: Mapped[str] = mapped_column(String(32), nullable=False, default="")  # I-REC | REC | PPA
+    re_cert_ref: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    ownership_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="purchased")
+    allocation_pct: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
+    stage_configs: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Tool1MeteringMethod(Base):
+    __tablename__ = "tool1_metering_methods"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_stream_id: Mapped[str] = mapped_column(String(64), ForeignKey("tool1_source_streams.id", ondelete="CASCADE"), nullable=False, index=True)
+    activity_id: Mapped[str] = mapped_column(String(64), ForeignKey("activities.id", ondelete="CASCADE"), nullable=False, index=True)
+    method: Mapped[str] = mapped_column(String(64), nullable=False, default="Invoice")
+    frequency: Mapped[str] = mapped_column(String(64), nullable=False, default="Monthly")
+    meter_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    data_template: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # Item 4: Mandatory Data Entry Responsibility & FA Owner Approver
+    data_entry_type: Mapped[str] = mapped_column(String(48), nullable=False, default="internal_coordinator")  # internal_coordinator | external_supplier
+    data_entry_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    data_entry_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    data_entry_user_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    approver_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    approver_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 def make_engine(url: str):
     is_sqlite = url.startswith("sqlite")
     eng = create_engine(
@@ -248,6 +308,15 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 def init_db() -> None:
     Base.metadata.create_all(bind=engine)
+    # Safe idempotent SQLite column migrations for pre-existing local databases
+    if settings.database_url.startswith("sqlite"):
+        with engine.begin() as conn:
+            u_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)").fetchall()}
+            if "assigned_stream_ids" not in u_cols:
+                conn.exec_driver_sql("ALTER TABLE users ADD COLUMN assigned_stream_ids JSON NOT NULL DEFAULT '[]'")
+            r_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(inventory_runs)").fetchall()}
+            if "biogenic_kg" not in r_cols:
+                conn.exec_driver_sql("ALTER TABLE inventory_runs ADD COLUMN biogenic_kg REAL NOT NULL DEFAULT 0.0")
 
 
 def get_db():

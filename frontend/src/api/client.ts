@@ -1,4 +1,15 @@
-import { ActivityRecord, AppState, BoundaryDecision, CategoryChecklistItem, DemoUser, EvidenceItem, ReductionScenario } from "../types";
+import {
+  ActivityRecord,
+  AppState,
+  BoundaryDecision,
+  CategoryChecklistItem,
+  DemoUser,
+  EvidenceItem,
+  ReductionScenario,
+  Tool1MeteringRecord,
+  Tool1SourceRecord,
+  Tool1StreamRecord,
+} from "../types";
 
 const TOKEN_KEY = "ew_cwg_bearer_token";
 
@@ -457,4 +468,131 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ includeShared, onlyHighMedium }),
     }),
+  markFaNonEmitting: (faNo: number, justification: string) =>
+    apiFetch<{ faNo: number; updatedCount: number; justification: string }>(
+      `/v1/register/fa/${faNo}/mark-non-emitting`,
+      { method: "POST", body: JSON.stringify({ justification }) }
+    ),
+  getActivityHierarchy: (activityId: string) =>
+    apiFetch<{
+      activityId: string;
+      faNo: number;
+      defaultApproverName: string;
+      defaultApproverEmail: string;
+      emissionSources: Tool1SourceRecord[];
+    }>(`/v1/tool1/activities/${encodeURIComponent(activityId)}/hierarchy`),
+  addEmissionSource: (
+    activityId: string,
+    payload: {
+      name: string;
+      equipmentType?: string;
+      ownershipMode?: "purchased" | "rented";
+      assetLifeDays?: number | null;
+      eventUsedDays?: number | null;
+      location?: string;
+    }
+  ) =>
+    apiFetch<Tool1SourceRecord>(`/v1/tool1/activities/${encodeURIComponent(activityId)}/sources`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteEmissionSource: (sourceId: string) =>
+    apiFetch<{ ok: boolean }>(`/v1/tool1/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" }),
+  addSourceStream: (
+    sourceId: string,
+    payload: {
+      name: string;
+      streamType?: string;
+      unit?: string;
+      factorId?: string;
+      isBiogenic?: boolean;
+      isLargeHydro?: boolean;
+      reCertType?: string;
+      reCertRef?: string;
+      ownershipMode?: "purchased" | "rented";
+      allocationPct?: number;
+    }
+  ) =>
+    apiFetch<Tool1StreamRecord>(`/v1/tool1/sources/${encodeURIComponent(sourceId)}/streams`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteSourceStream: (streamId: string) =>
+    apiFetch<{ ok: boolean }>(`/v1/tool1/streams/${encodeURIComponent(streamId)}`, { method: "DELETE" }),
+  addMeteringAndProvision: (
+    streamId: string,
+    payload: {
+      method: string;
+      frequency?: string;
+      meterId?: string;
+      dataTemplate?: string;
+      dataEntryType: "internal_coordinator" | "external_supplier";
+      dataEntryName: string;
+      dataEntryEmail: string;
+      approverName?: string;
+      approverEmail?: string;
+      autoProvisionLogin?: boolean;
+    }
+  ) =>
+    apiFetch<{
+      metering: Tool1MeteringRecord;
+      provisionedLogin: {
+        created: boolean;
+        email: string;
+        temporaryPassword: string | null;
+        role: string;
+      } | null;
+    }>(`/v1/tool1/streams/${encodeURIComponent(streamId)}/metering`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  unlockActivity: (id: string, reason: string) =>
+    apiFetch<ActivityRecord>(`/v1/activities/${encodeURIComponent(id)}/unlock`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  getStageComparison: () =>
+    apiFetch<{
+      countableTotal: number;
+      stages: Record<
+        string,
+        {
+          totalKg: number;
+          biogenicKg: number;
+          readyCount: number;
+          missingCount: number;
+          blockedSpendCount: number;
+          dqCounts: Record<string, number>;
+        }
+      >;
+    }>("/v1/tool2/stage-comparison"),
+  getTool3LiveBaseline: () =>
+    apiFetch<{
+      venueReuseKg: number;
+      fleetKg: number;
+      electricityKg: number;
+      spectatorTransitKg: number;
+      cateringKg: number;
+      overlayKg: number;
+      totalRefKg: number;
+    }>("/v1/tool3/live-baseline"),
+  getVerifierQueue: () =>
+    apiFetch<{
+      role: string;
+      queuePolicy: string;
+      count: number;
+      records: Array<{
+        id: string;
+        faNo: number;
+        scope: string;
+        status: string;
+        isLocked: boolean;
+        activityName: string;
+        ownerName: string;
+        dataEntryEmail: string;
+        faApprovedBy: string;
+        verifiedBy: string;
+        reviewNote: string;
+      }>;
+    }>("/v1/tool5/verifier-queue"),
 };

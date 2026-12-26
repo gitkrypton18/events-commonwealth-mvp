@@ -26,9 +26,10 @@ interface OverviewProps {
   state: AppState;
   currentUser: DemoUser;
   onNavigate: (tool: ToolKey) => void;
+  allowedKeys?: ToolKey[];
 }
 
-export default function OverviewView({ state, currentUser, onNavigate }: OverviewProps) {
+export default function OverviewView({ state, currentUser, onNavigate, allowedKeys }: OverviewProps) {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
 
   useEffect(() => {
@@ -62,9 +63,12 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
       }))
     : fallbackScopes;
   const totalRefKg = summary ? summary.refTotalKg : scoped.reduce((s, a) => s + calcReferenceKg(a), 0);
-  const gapCount = summary ? summary.gapCount : scoped.filter(isUnresolvedOrMissingFactor).length;
-  const approvedCount = summary ? summary.approvedCount : scoped.filter((a) => a.status === "approved").length;
+  const unresolvedCount = scoped.filter((a) => a.boundaryDecision === "unresolved").length;
+  const gapCount = summary ? Math.max(summary.gapCount, unresolvedCount) : scoped.filter(isUnresolvedOrMissingFactor).length;
+  const approvedCount = scoped.filter((a) => ["approved", "fa_approved", "verified"].includes(a.status)).length;
   const countableCount = summary ? summary.countableTotal : scoped.filter(isCountable).length;
+  const actualSubmittedCount = scoped.filter((a) => a.actualQty !== null && a.actualQty !== undefined).length;
+  const isBlankStart = scoped.length === 0;
   const approvedScenarios = state.scenarios.filter(
     (s) => s.status === "Approved" || s.status === "In Progress" || s.status === "Completed"
   ).length;
@@ -81,64 +85,127 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
     title: string;
     metric: string;
     icon: React.ReactNode;
-  }> = [
-    {
-      key: "tool1",
-      step: "Step 1",
-      title: "Boundary & Monitoring Plan",
-      metric: `${scoped.length} activities`,
-      icon: <ShieldCheck className="w-4 h-4 text-[#22A652]" />,
-    },
-    {
-      key: "tool2",
-      step: "Step 2",
-      title: "Carbon Ledger & Factors",
-      metric: state.eventMeta.referenceFrozen ? "Baseline frozen" : "Open for edits",
-      icon: <Flame className="w-4 h-4 text-[#22A652]" />,
-    },
-    {
-      key: "tool3",
-      step: "Step 3",
-      title: "Reduction Plan & Simulator",
-      metric: `${approvedScenarios} active action(s)`,
-      icon: <TrendingDown className="w-4 h-4 text-[#22A652]" />,
-    },
-    {
-      key: "tool4",
-      step: "Step 4",
-      title: "Procurement & Data Intake",
-      metric: "Bids & actuals",
-      icon: <Database className="w-4 h-4 text-[#22A652]" />,
-    },
-    {
-      key: "tool5",
-      step: "Step 5",
-      title: "Audit Vault & PDF Reports",
-      metric: `${approvedCount} approved`,
-      icon: <FileCheck2 className="w-4 h-4 text-[#22A652]" />,
-    },
-  ];
+  }> = (
+    [
+      {
+        key: "tool1" as ToolKey,
+        step: "Step 1",
+        title: "Plan Activities",
+        metric: `${scoped.length} added`,
+        icon: <ShieldCheck className="w-4 h-4 text-[#22A652]" />,
+      },
+      {
+        key: "tool2" as ToolKey,
+        step: "Step 2",
+        title: "Enter Bills & Readings",
+        metric: `${actualSubmittedCount} with actuals`,
+        icon: <Flame className="w-4 h-4 text-[#22A652]" />,
+      },
+      {
+        key: "tool3" as ToolKey,
+        step: "Step 3",
+        title: "Cut Emissions",
+        metric: `${approvedScenarios} active action(s)`,
+        icon: <TrendingDown className="w-4 h-4 text-[#22A652]" />,
+      },
+      {
+        key: "tool4" as ToolKey,
+        step: "Step 4",
+        title: "Suppliers & Reuse",
+        metric: "Bids & actuals",
+        icon: <Database className="w-4 h-4 text-[#22A652]" />,
+      },
+      {
+        key: "tool5" as ToolKey,
+        step: "Step 5",
+        title: "Verify & Reports",
+        metric: `${approvedCount} approved / verified`,
+        icon: <FileCheck2 className="w-4 h-4 text-[#22A652]" />,
+      },
+    ]
+  ).filter((st) => !allowedKeys || allowedKeys.includes(st.key));
 
   return (
     <div className="space-y-5">
-      {/* Calm Header Card */}
-      <div className="ew-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-heading text-xl font-bold text-[#0F3D2E]">
-            Welcome, {currentUser.name.split(" (")[0]}
-          </h1>
-          <p className="text-xs text-[#526B63] mt-0.5">
-            {currentUser.assignedFaNos.length > 0
-              ? `Showing activities assigned to FA ${currentUser.assignedFaNos.map((n) => String(n).padStart(2, "0")).join(", ")}.`
-              : "Overview of all 40 Functional Areas across Steps 1–5."}
-          </p>
+      {/* Calm Action-First Welcome Card */}
+      <div className="ew-card p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="font-heading text-xl font-bold text-[#0F3D2E]">
+              Welcome, {currentUser.name.split(" (")[0]}
+            </h1>
+            <p className="text-xs text-[#526B63] mt-0.5">
+              {isBlankStart
+                ? "Start fresh in 3 steps: add your first activity, assign a bill owner, then review & download your report."
+                : currentUser.assignedFaNos.length > 0
+                ? `Your workspace for FA ${currentUser.assignedFaNos.map((n) => String(n).padStart(2, "0")).join(", ")}. Pick an action below to begin.`
+                : "Everything across all 40 Functional Areas in one clean workspace. Pick an action below."}
+            </p>
+          </div>
         </div>
-        <button
-          onClick={() => onNavigate("tool1")}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F3D2E] hover:bg-[#175742] text-white text-xs font-semibold shrink-0"
-        >
-          Open Boundary Hub <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {(!allowedKeys || allowedKeys.includes("tool1")) && (
+            <button
+              onClick={() => onNavigate("tool1")}
+              className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-[#0F3D2E] hover:bg-[#175742] text-white text-xs font-semibold transition-colors"
+            >
+              <span>1. Add or Plan Activities</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+          {(!allowedKeys || allowedKeys.includes("tool2")) && (
+            <button
+              onClick={() => onNavigate("tool2")}
+              className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-[#22A652] hover:bg-[#1E9448] text-white text-xs font-semibold transition-colors"
+            >
+              <span>2. Enter Bills &amp; Readings</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+          {(!allowedKeys || allowedKeys.includes("tool5")) && (
+            <button
+              onClick={() => onNavigate("tool5")}
+              className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-white hover:bg-[#F8FBF6] text-[#0F3D2E] border border-[#DCE9E0] text-xs font-semibold transition-colors"
+            >
+              <span>3. Verify &amp; Download Report</span>
+              <ArrowRight className="w-4 h-4 shrink-0 text-[#22A652]" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Getting Started Checklist (shown clearly on blank DB or while setup is incomplete) */}
+      <div className="ew-card p-4 bg-[#F8FBF6] border-[#DCE9E0]">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div className="text-xs font-heading font-bold text-[#0F3D2E]">
+            {isBlankStart ? "Day-1 Setup Checklist (Start Here)" : "Progress Across All Steps"}
+          </div>
+          <span className="text-[11px] text-[#526B63]">
+            Simple Mode is ON — switch to <strong>Advanced</strong> in the bottom-left sidebar for Excel sheets &amp; technical codes.
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+          {[
+            { done: scoped.length > 0, label: "Activities added", hint: `${scoped.length} planned`, go: "tool1" as ToolKey },
+            { done: actualSubmittedCount > 0, label: "Bills / readings entered", hint: `${actualSubmittedCount} submitted`, go: "tool2" as ToolKey },
+            { done: approvedCount > 0, label: "Approved & locked", hint: `${approvedCount} signed off`, go: "tool5" as ToolKey },
+            { done: Boolean(state.eventMeta.referenceFrozen), label: "Baseline locked", hint: state.eventMeta.referenceFrozen ? "Frozen" : "Optional lock", go: "tool2" as ToolKey },
+          ].map((c) => (
+            <button
+              key={c.label}
+              onClick={() => (!allowedKeys || allowedKeys.includes(c.go)) && onNavigate(c.go)}
+              className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-colors ${
+                c.done ? "bg-[#D9F0DC]/45 border-[#22A652]/35" : "bg-white border-[#DCE9E0] hover:border-[#22A652]"
+              }`}
+            >
+              <CheckCircle2 className={`w-4 h-4 shrink-0 ${c.done ? "text-[#22A652]" : "text-slate-300"}`} />
+              <div className="min-w-0">
+                <div className="font-semibold text-[#0F3D2E] truncate">{c.label}</div>
+                <div className="text-[10.5px] text-[#526B63]">{c.hint}</div>
+              </div>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* 4 Live KPI Cards */}
@@ -164,11 +231,11 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
           <div className="text-[10.5px] text-[#526B63] mt-0.5">Verified in audit inbox</div>
         </div>
         <div className="ew-card p-4">
-          <div className="text-[11px] font-semibold text-[#526B63]">Open Data Gaps</div>
+          <div className="text-[11px] font-semibold text-[#526B63]">Missing / Unresolved</div>
           <div className={`font-heading text-2xl font-bold mt-1 ${gapCount > 0 ? "text-amber-600" : "text-[#22A652]"}`}>
             {gapCount}
           </div>
-          <div className="text-[10.5px] text-[#526B63] mt-0.5">Missing factors / unresolved</div>
+          <div className="text-[10.5px] text-[#526B63] mt-0.5">Needs reading or decision</div>
         </div>
       </div>
 

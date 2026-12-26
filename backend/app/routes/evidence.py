@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..config import UPLOADS_DIR, settings
 from ..db import Activity, AuditLog, EvidenceFile, User, get_db, utcnow
-from ..security import assert_can_write_fa, can_read_fa, get_current_user
+from ..security import assert_can_write_activity, can_access_activity, get_current_user
 
 router = APIRouter(prefix="/v1", tags=["evidence"])
 
@@ -29,7 +29,7 @@ async def upload_evidence(
     act = db.query(Activity).filter(Activity.id == activity_id).first()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found.")
-    assert_can_write_fa(user, act.fa_no)
+    assert_can_write_activity(user, act.id, act.fa_no, act.data)
 
     ev_id = f"EV-{uuid.uuid4().hex[:10].upper()}"
     filename = None
@@ -95,7 +95,7 @@ def download_evidence(evidence_id: str, user: User = Depends(get_current_user), 
     if not ev:
         raise HTTPException(status_code=404, detail="Evidence not found.")
     act = db.query(Activity).filter(Activity.id == ev.activity_id).first()
-    if act and not can_read_fa(user, act.fa_no):
+    if act and not can_access_activity(user, act.id, act.fa_no, act.data):
         raise HTTPException(status_code=403, detail="Access denied to this evidence file.")
     if not ev.storage_key:
         raise HTTPException(status_code=404, detail="No binary file attached (metadata-only record).")
@@ -115,7 +115,7 @@ def delete_evidence(
     act = db.query(Activity).filter(Activity.id == activity_id).first()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found.")
-    assert_can_write_fa(user, act.fa_no)
+    assert_can_write_activity(user, act.id, act.fa_no, act.data)
     ev = db.query(EvidenceFile).filter(EvidenceFile.id == evidence_id, EvidenceFile.activity_id == activity_id).first()
     if not ev:
         raise HTTPException(status_code=404, detail="Evidence not found.")

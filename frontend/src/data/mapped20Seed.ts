@@ -31,7 +31,7 @@ function mk(
     iocCategoryId,
     ghgCategoryCode,
     scope,
-    responsibilitySphere: boundaryDecision === "partial" ? "Shared" : scope === "Scope 3" ? "Delivery Partner" : "OCOG",
+    responsibilitySphere: boundaryDecision === "partial" ? "Shared" : scope === "Scope 3" ? "Delivery Partner" : "OC",
     inclusionState: boundaryDecision === "partial" ? "partial" : scope === "Scope 3" ? "include_shared" : "include_ocog",
     boundaryDecision,
     attributionSharePct,

@@ -19,6 +19,77 @@ router = APIRouter(prefix="/v1/register", tags=["register-engine"])
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
+# Item 8: Administrative FAs eligible to be flagged as Non-Emitting / Administrative in Tool 1
+ADMIN_NON_EMITTING_FAS = {
+    2: "Accreditation",
+    12: "CGA Relations",
+    13: "Communications",
+    14: "Coordination/Government Relations",
+    15: "Data Protection/Cyber Security",
+    16: "Digital & Content",
+    17: "Finance/Accounts",
+    20: "Legacy",
+    21: "Legal",
+    28: "Protocol",
+    29: "Risk",
+}
+
+# Item 1: Plain-English Operational Activity -> Automatic Background Mapping to 29 IOC Categories + Scope 1/2/3
+def auto_map_activity(activity_name: str, description: str = "", fa_no: int = 0, source_text: str = "") -> dict:
+    txt = f"{activity_name} {description} {source_text}".lower()
+    if any(k in txt for k in ("lpg", "cooking gas", "boiler", "natural gas", "png", "cng stove")):
+        return {"iocCategoryId": "1.10" if fa_no == 8 else "1.5", "iocCategoryName": "IOC 1.10 — Catering & Food" if fa_no == 8 else "IOC 1.5 — Venue Energy", "scope": "Scope 1", "ghgCategoryCode": "1.1"}
+    if any(k in txt for k in ("diesel", "generator", "dg set", "genset", "petrol", "fuel")):
+        return {"iocCategoryId": "1.5", "iocCategoryName": "IOC 1.5 — Venue Energy", "scope": "Scope 1", "ghgCategoryCode": "1.1"}
+    if any(k in txt for k in ("refrigerant", "hfc", "r32", "r410", "chiller", "cold room", "ac leak")):
+        return {"iocCategoryId": "1.5", "iocCategoryName": "IOC 1.5 — Venue Energy / Cooling", "scope": "Scope 1", "ghgCategoryCode": "1.4"}
+    if any(k in txt for k in ("electricity", "grid power", "kwh", "solar", "tariff", "power meter")):
+        return {"iocCategoryId": "1.5", "iocCategoryName": "IOC 1.5 — Venue / Event Energy", "scope": "Scope 2", "ghgCategoryCode": "2.1"}
+    if any(k in txt for k in ("spectator", "audience travel", "fan travel", "ticket holder")):
+        return {"iocCategoryId": "3.2", "iocCategoryName": "IOC 3.2 — Spectator Travel", "scope": "Scope 3", "ghgCategoryCode": "3.9"}
+    if any(k in txt for k in ("food", "meal", "catering", "ingredient", "kitchen")):
+        return {"iocCategoryId": "1.10", "iocCategoryName": "IOC 1.10 — Catering & Food", "scope": "Scope 3", "ghgCategoryCode": "3.1"}
+    if any(k in txt for k in ("waste", "landfill", "compost", "recycl", "weighbridge", "sewage")):
+        return {"iocCategoryId": "1.13", "iocCategoryName": "IOC 1.13 — Waste Management", "scope": "Scope 3", "ghgCategoryCode": "3.5"}
+    if any(k in txt for k in ("hotel", "accommodation", "room night", "guest-night", "hostel")):
+        return {"iocCategoryId": "1.17" if fa_no != 31 else "3.4", "iocCategoryName": "IOC 1.17 — Accommodation" if fa_no != 31 else "IOC 3.4 — Spectator Stays", "scope": "Scope 3", "ghgCategoryCode": "3.6"}
+    if any(k in txt for k in ("freight", "cargo", "haulage", "logistics", "truck", "shipping")):
+        return {"iocCategoryId": "1.2", "iocCategoryName": "IOC 1.2 — Logistics & Freight", "scope": "Scope 3", "ghgCategoryCode": "3.4"}
+    if any(k in txt for k in ("commute", "staff travel", "employee shuttle", "workforce shuttle")):
+        return {"iocCategoryId": "1.16", "iocCategoryName": "IOC 1.16 — Workforce Commute", "scope": "Scope 3", "ghgCategoryCode": "3.7"}
+    if any(k in txt for k in ("shuttle", "bus", "fleet", "ev ", "vehicle", "car", "transport")):
+        return {"iocCategoryId": "1.15", "iocCategoryName": "IOC 1.15 — Games Fleet", "scope": "Scope 3", "ghgCategoryCode": "1.2"}
+    if any(k in txt for k in ("overlay", "grandstand", "tent", "marquee", "temporary")):
+        return {"iocCategoryId": "1.3", "iocCategoryName": "IOC 1.3 — Temporary Overlay", "scope": "Scope 3", "ghgCategoryCode": "3.8"}
+    if any(k in txt for k in ("signage", "branding", "banner", "print", "look")):
+        return {"iocCategoryId": "1.4", "iocCategoryName": "IOC 1.4 — Brand, Image & Look", "scope": "Scope 3", "ghgCategoryCode": "3.1"}
+    if any(k in txt for k in ("uniform", "kit", "apparel", "lanyard", "clothing")):
+        return {"iocCategoryId": "1.8", "iocCategoryName": "IOC 1.8 — Uniforms & Kits", "scope": "Scope 3", "ghgCategoryCode": "3.1"}
+    if any(k in txt for k in ("broadcast", "av ", "audio", "video", "camera", "it ", "laptop", "cloud", "server")):
+        return {"iocCategoryId": "1.7", "iocCategoryName": "IOC 1.7 — Technology & Broadcast", "scope": "Scope 3", "ghgCategoryCode": "3.1"}
+    if any(k in txt for k in ("construction", "concrete", "steel", "stadium upgrade", "venue upgrade", "village")):
+        return {"iocCategoryId": "2.1", "iocCategoryName": "IOC 2.1 — Permanent Infrastructure", "scope": "Scope 3", "ghgCategoryCode": "3.2"}
+    if any(k in txt for k in ("merch", "souvenir", "packaging", "licens")):
+        return {"iocCategoryId": "1.9", "iocCategoryName": "IOC 1.9 — Merchandising & Packaging", "scope": "Scope 3", "ghgCategoryCode": "3.12"}
+    if any(k in txt for k in ("baton", "relay")):
+        return {"iocCategoryId": "1.12", "iocCategoryName": "IOC 1.12 — King's Baton Relay", "scope": "Scope 3", "ghgCategoryCode": "3.6"}
+    # Default fallback by FA number
+    fa_defaults = {
+        1: ("1.17", "Scope 3", "3.6"),
+        6: ("1.4", "Scope 3", "3.1"),
+        8: ("1.10", "Scope 3", "3.1"),
+        11: ("1.13", "Scope 3", "3.5"),
+        22: ("1.2", "Scope 3", "3.4"),
+        25: ("1.1", "Scope 2", "2.1"),
+        31: ("3.2", "Scope 3", "3.9"),
+        33: ("1.6", "Scope 3", "3.1"),
+        38: ("1.15", "Scope 3", "1.2"),
+        39: ("2.1", "Scope 3", "3.2"),
+        40: ("1.8", "Scope 3", "3.1"),
+    }
+    ioc, sc, ghg = fa_defaults.get(fa_no, ("1.19", "Scope 3", "3.1"))
+    return {"iocCategoryId": ioc, "iocCategoryName": f"IOC {ioc}", "scope": sc, "ghgCategoryCode": ghg}
+
 # Explicit crosswalk separating GHG Protocol Category Codes (23) from IOC Table 7 Categories (29)
 GHG_TO_IOC_CROSSWALK = {
     "1.1": "1.5",   # Stationary combustion -> Venue / Event Energy
@@ -147,8 +218,18 @@ def generate_fa_plan_from_register(
         fa_name = r.get("faName", f"FA {fa_no:02d}")
         source_text = r.get("emissionSource", "")
 
+        # Item 8: Native 29 IOC category mapping + Consolidate spectator travel (3.9) under canonical FA 31
         ioc_cat = GHG_TO_IOC_CROSSWALK.get(cat_code, "1.19")
-        if cat_code == "3.1" and fa_no == 8:
+        is_spectator_consolidated = False
+        if cat_code == "3.9" and fa_no in (36, 37, 38):
+            is_shared = True
+            is_spectator_consolidated = True
+            booked_fa = 31
+            booked_name = "Spectator Services (Consolidated)"
+            ioc_cat = "3.2"
+        elif cat_code == "3.9" and fa_no == 31:
+            ioc_cat = "3.2"
+        elif cat_code == "3.1" and fa_no == 8:
             ioc_cat = "1.10"  # Catering food procurement
         elif cat_code == "3.1" and fa_no == 6:
             ioc_cat = "1.4"   # Brand / signage
@@ -157,23 +238,36 @@ def generate_fa_plan_from_register(
         elif cat_code == "3.1" and fa_no == 40:
             ioc_cat = "1.8"   # Uniforms & kits
 
+        plain_name = (
+            f"Spectator Travel (Consolidated under FA 31)"
+            if is_spectator_consolidated
+            else (source_text[:72].strip() if source_text else f"{fa_name} — {r.get('category', 'Operational Activity')}")
+        )
+
         data_obj = {
             "id": act_id,
             "faNo": fa_no,
             "faName": fa_name,
-            "activityName": f"[{cat_code}] {r.get('category', 'Activity')}".strip(),
+            "activityName": plain_name,
             "description": source_text,
             "iocCategoryId": ioc_cat,
             "iocCategoryName": f"IOC {ioc_cat}",
             "ghgCategoryCode": cat_code,
             "ghgCategoryName": r.get("category", ""),
             "excelRating": rating,
+            "isDraftSuggestion": True,
+            "suggestionStatus": "Draft Suggestion",
+            "isAdminNonEmittingCandidate": fa_no in ADMIN_NON_EMITTING_FAS,
             "scope": scope,
             "boundaryDecision": "excluded" if is_shared else "unresolved",
             "boundaryRationale": (
-                f"SHARED — Booked under FA {int(booked_fa):02d} ({booked_name}) to prevent double counting (Excel Read me rule)."
-                if is_shared and booked_fa
-                else f"Generated from Excel Register ({rating} materiality). Validate operational control & boundary with FA lead."
+                f"CONSOLIDATED — Spectator travel booked canonically under FA 31 (Spectator Services, IOC 3.2) to prevent double-counting."
+                if is_spectator_consolidated
+                else (
+                    f"SHARED — Booked under FA {int(booked_fa):02d} ({booked_name}) to prevent double counting."
+                    if is_shared and booked_fa
+                    else f"Draft Suggestion ({rating} significance). Confirm Gate 1 & Gate 2 inline before advancing."
+                )
             ),
             "attributionSharePct": 0 if is_shared else 100,
             "ownerName": user.name,
@@ -185,12 +279,21 @@ def generate_fa_plan_from_register(
             "referenceQty": 0,
             "actualQty": None,
             "demoFactorKgPerUnit": 0,
-            "factorLabel": f"Pending approved factor ({cat_meta.get('factorSource', 'Select in Tool 2C')})",
+            "factorLabel": "Pending approved CEA / DEFRA / EEIO factor",
             "dataQuality": "Low",
             "status": "draft",
             "isSharedReference": is_shared,
             "canonicalSourceRef": f"FA {int(booked_fa):02d} — {booked_name}" if is_shared and booked_fa else "",
             "materialityScore": 15 if rating == "High" else 9 if rating == "Medium" else 4,
+            "screening": {
+                "inGamesScope": None if not is_shared else False,
+                "generatesEmissions": None if not is_shared else False,
+                "isNonEmitting": False,
+                "nonEmittingJustification": (
+                    "Consolidated under FA 31 (Spectator Services) to avoid double counting."
+                    if is_spectator_consolidated else ""
+                ),
+            },
             "version": 1,
         }
 
@@ -224,4 +327,66 @@ def generate_fa_plan_from_register(
         "createdCount": len(created),
         "skippedCount": skipped,
         "createdIds": created,
+    }
+
+
+class NonEmittingRequest(BaseModel):
+    justification: str = "Purely administrative Functional Area with no material direct or indirect Games emissions."
+
+
+@router.post("/fa/{fa_no}/mark-non-emitting")
+def mark_fa_non_emitting(
+    fa_no: int,
+    body: NonEmittingRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Item 8: Flag an administrative Functional Area's activities as Non-Emitting / Administrative."""
+    if fa_no < 1 or fa_no > 40:
+        raise HTTPException(status_code=422, detail="fa_no must be between 1 and 40.")
+    assert_can_write_fa(user, fa_no)
+    just = body.justification.strip()
+    if len(just) < 10:
+        raise HTTPException(status_code=422, detail="Provide a one-line justification (>=10 chars).")
+
+    acts = db.query(Activity).filter(Activity.fa_no == fa_no).all()
+    updated = 0
+    for act in acts:
+        if act.status in ("fa_approved", "verified"):
+            continue
+        d = dict(act.data or {})
+        d["boundaryDecision"] = "excluded"
+        d["exclusionReason"] = just
+        d["attributionSharePct"] = 0
+        d["screening"] = {
+            "inGamesScope": True,
+            "generatesEmissions": False,
+            "isNonEmitting": True,
+            "nonEmittingJustification": just,
+        }
+        d["suggestionStatus"] = "Confirmed Non-Emitting"
+        act.boundary_decision = "excluded"
+        act.data = d
+        act.version += 1
+        act.updated_by = user.name
+        act.updated_at = utcnow()
+        updated += 1
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=fa_no,
+        action="FA_FLAGGED_NON_EMITTING",
+        target=f"FA {fa_no:02d}",
+        detail=f"{updated} activities flagged Non-Emitting: {just}",
+    ))
+    db.commit()
+    return {"faNo": fa_no, "updatedCount": updated, "justification": just}
+
+
+@router.get("/admin-non-emitting-candidates")
+def list_admin_non_emitting_candidates(user: User = Depends(get_current_user)):
+    return {
+        "candidates": [
+            {"faNo": k, "faName": v} for k, v in sorted(ADMIN_NON_EMITTING_FAS.items())
+        ]
     }

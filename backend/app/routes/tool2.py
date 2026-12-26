@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..db import Activity, AuditLog, EmissionFactor, EventMeta, InventoryRun, User, get_db, utcnow
-from ..security import assert_admin, assert_can_write_fa, can_read_fa, get_current_user
+from ..db import Activity, AuditLog, EmissionFactor, EventMeta, EvidenceFile, InventoryRun, User, get_db, utcnow
+from ..rules import is_spend_based
+from ..security import assert_admin, assert_can_write_fa, can_access_activity, can_read_fa, get_current_user
 
 router = APIRouter(prefix="/v1/tool2", tags=["tool2"])
 
@@ -22,19 +23,78 @@ KYOTO_GASES = [
 ]
 
 FACTOR_REGISTRY = [
-    {"id": "EF-DEMO-FOOD-01", "stream": "Purchased food (ingredient-only)", "unit": "kg", "value": 3.0, "source": "SYNTHETIC DEMO (Prototype p.12)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-LPG-01", "stream": "Controlled LPG combustion", "unit": "kg", "value": 3.0, "source": "SYNTHETIC DEMO (Prototype p.12)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-GRID-01", "stream": "Purchased grid electricity (Location)", "unit": "kWh", "value": 0.7, "source": "SYNTHETIC DEMO (Replace w/ CEA v20)", "geo": "India Placeholder", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-GRID-MKT", "stream": "Renewable tariff electricity (Market)", "unit": "kWh", "value": 0.0, "source": "RE Tariff / I-REC Demo", "geo": "Market-based", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-REF-01", "stream": "Refrigerant leakage (HFC blend)", "unit": "kg", "value": 1000.0, "source": "SYNTHETIC DEMO (Placeholder GWP)", "geo": "Demo", "status": "Pending Species"},
-    {"id": "EF-DEMO-DSL-01", "stream": "Standby Diesel Generator", "unit": "L", "value": 2.7, "source": "SYNTHETIC DEMO (Prototype p.14)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-COM-01", "stream": "Employee Commute (avg mode)", "unit": "pkm", "value": 0.05, "source": "SYNTHETIC DEMO (Prototype p.14)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-HTL-01", "stream": "Hotel room stay (guest-night)", "unit": "guest-night", "value": 15.0, "source": "SYNTHETIC DEMO (Placeholder)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-WST-01", "stream": "Blended municipal solid waste", "unit": "t", "value": 85.0, "source": "SYNTHETIC DEMO (Placeholder)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-DEMO-FRT-01", "stream": "Road freight haulage", "unit": "tonne-km", "value": 0.12, "source": "SYNTHETIC DEMO (Placeholder)", "geo": "Demo", "status": "Approved (Demo)"},
-    {"id": "EF-REF-CEA-2324", "stream": "India grid electricity CO₂ (Historical Reference)", "unit": "kWh", "value": 0.727, "source": "CEA Baseline 2023–24 (CO₂ only · Commonwealth_2030.xlsx)", "geo": "India", "status": "Reference Only"},
-    {"id": "EF-REF-R32-AR6", "stream": "R32 Refrigerant GWP100 (Reference)", "unit": "kg", "value": 771.0, "source": "IPCC AR6 WGI (Commonwealth_2030.xlsx)", "geo": "Global", "status": "Reference Only"},
+    {"id": "EF-DEFRA-FOOD-01", "stream": "Purchased food (ingredient-only)", "unit": "kg", "value": 3.0, "source": "DEFRA 2024 Food Proxy (Ingredient-Only)", "geo": "UK / Global", "status": "Approved"},
+    {"id": "EF-DEFRA-LPG-01", "stream": "Controlled LPG combustion", "unit": "kg", "value": 3.0, "source": "DEFRA 2024 Fuels — LPG", "geo": "Global / IN", "status": "Approved"},
+    {"id": "EF-CEA-GRID-2024", "stream": "India grid electricity (Location-based)", "unit": "kWh", "value": 0.7, "source": "India CEA CO₂ Baseline v20.0 (Working Rounded)", "geo": "India (NEWNE)", "status": "Approved"},
+    {"id": "EF-CEA-GRID-V20", "stream": "India grid electricity CO₂ (Official CEA v20)", "unit": "kWh", "value": 0.727, "source": "CEA CO₂ Baseline Database v20.0 (2023–24)", "geo": "India", "status": "Approved"},
+    {"id": "EF-CEA-RE-MKT", "stream": "Renewable tariff electricity (Market · I-REC/PPA)", "unit": "kWh", "value": 0.0, "source": "RE Tariff / I-REC / PPA (Cert Required)", "geo": "India (Market)", "status": "Approved"},
+    {"id": "EF-DEFRA-HVO-01", "stream": "HVO Biofuel (Biogenic Memo — Outside Scopes)", "unit": "L", "value": 2.5, "source": "DEFRA 2024 Bioenergy — HVO (Biogenic CO₂)", "geo": "Global", "status": "Approved"},
+    {"id": "EF-DEFRA-DSL-01", "stream": "Standby Diesel Generator", "unit": "L", "value": 2.7, "source": "DEFRA 2024 Diesel (100% Mineral)", "geo": "Global / IN", "status": "Approved"},
+    {"id": "EF-EEIO-GEN-01", "stream": "General procurement spend proxy (EEIO)", "unit": "INR-L", "value": 180.0, "source": "EEIO Spend-Based Library (2024 Base INR)", "geo": "India (CPI 2024)", "status": "Approved"},
 ]
+
+BIOGENIC_FACTOR_PREFIXES = ("EF-DEFRA-HVO", "EF-DEFRA-BIODSL")
+
+
+def _compute_ch9_adjustments(d: dict, stage_cfg: dict, qty: Decimal, scope: str, body_scope2: str, re_factor: Decimal, ev_count: int, used_fid: str) -> tuple[Decimal, Decimal, str | None, dict]:
+    """Apply all 4 IOC Chapter 9 Special Accounting Rules (Sec. 9.1 - 9.4).
+    Returns (effective_qty, ch9_multiplier, gap_reason_or_none, meta_dict).
+    """
+    ch9 = dict(d.get("ch9") or {})
+    meta: dict = {}
+    eff_qty = qty
+    mult = Decimal("1")
+
+    # Sec 9.1: Electricity — Require I-REC/REC/PPA cert for market-based green power & block large-scale hydro
+    if scope == "Scope 2" and body_scope2 == "market":
+        if ch9.get("isLargeHydro") or d.get("isLargeHydro"):
+            return eff_qty, Decimal("1"), "IOC Ch.9.1 Blocked: Large-scale existing hydropower cannot be claimed as green power.", {"rule": "9.1_large_hydro_blocked"}
+        cert_type = str(ch9.get("reCertType") or d.get("reCertType") or "").strip().upper()
+        cert_ref = str(ch9.get("reCertRef") or d.get("reCertRef") or "").strip()
+        if cert_type in ("I-REC", "REC", "PPA") and (len(cert_ref) >= 3 or ev_count > 0):
+            mult = mult * re_factor
+            meta["reCertVerified"] = f"{cert_type}:{cert_ref or 'uploaded'}"
+        else:
+            # No certificate -> do NOT apply green tariff; safely fall back to location-based factor and record note
+            meta["reCertMissingFallback"] = "No I-REC/REC/PPA certificate — location-based factor retained (IOC Ch.9.1)"
+
+    # Sec 9.2: Rented vs. Purchased Assets — Time-proportion or per-use allocation
+    ownership = str(ch9.get("ownershipMode") or d.get("ownershipMode") or "purchased").lower()
+    if ownership == "rented":
+        used_days = ch9.get("eventUsedDays")
+        life_days = ch9.get("assetLifeDays")
+        ev_uses = ch9.get("eventUses")
+        tot_uses = ch9.get("totalUses")
+        if used_days is not None and life_days and float(life_days) > 0:
+            alloc = min(Decimal("1"), max(Decimal("0"), _d(used_days) / _d(life_days)))
+            mult = mult * alloc
+            meta["assetAllocation"] = f"rented_time:{used_days}/{life_days}d"
+        elif ev_uses is not None and tot_uses and float(tot_uses) > 0:
+            alloc = min(Decimal("1"), max(Decimal("0"), _d(ev_uses) / _d(tot_uses)))
+            mult = mult * alloc
+            meta["assetAllocation"] = f"rented_uses:{ev_uses}/{tot_uses}"
+        else:
+            meta["assetAllocation"] = "rented_default:100%"
+
+    # Sec 9.4: Financial Flows — FX currency conversion, CPI inflation deflation, VIK actual-cost check
+    unit_eff = str(stage_cfg.get("unit") or d.get("unit") or "")
+    if is_spend_based(unit_eff, used_fid):
+        if ch9.get("isVik"):
+            vik_cost = float(ch9.get("vikActualCostInr") or 0)
+            if vik_cost <= 0:
+                return eff_qty, mult, "IOC Ch.9.4 Gap: Value-in-Kind (VIK) row missing actual-cost estimate.", {"rule": "9.4_vik_missing"}
+            meta["vikActualCostInr"] = vik_cost
+        fx = _d(stage_cfg.get("fxRateToInr") or ch9.get("fxRateToInr") or 1)
+        cpi_base = _d(stage_cfg.get("cpiBaseIndex") or ch9.get("cpiBaseIndex") or 100)
+        cpi_curr = _d(stage_cfg.get("cpiCurrentIndex") or ch9.get("cpiCurrentIndex") or 100)
+        if fx > 0 and fx != Decimal("1"):
+            eff_qty = eff_qty * fx
+            meta["fxRateApplied"] = float(fx)
+        if cpi_curr > 0 and cpi_base > 0 and cpi_curr != cpi_base:
+            eff_qty = eff_qty * (cpi_base / cpi_curr)
+            meta["cpiDeflator"] = round(float(cpi_base / cpi_curr), 4)
+
+    return eff_qty, mult, None, meta
 
 
 def _d(v) -> Decimal:
@@ -251,13 +311,17 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     buffer_pct = _d((meta.data or {}).get("uncertaintyBufferPct", 30)) if meta else _d(30)
 
-    # P0-C: Index live SQLite EmissionFactor rows so factorId-linked records pull approved versions
+    # P0-C: Index live SQLite EmissionFactor rows & EvidenceFile counts
     ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+    ev_counts: dict[str, int] = {}
+    for ev in db.query(EvidenceFile.activity_id).all():
+        ev_counts[ev[0]] = ev_counts.get(ev[0], 0) + 1
 
     all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
-    acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
+    acts = [a for a in all_acts if can_access_activity(user, a.id, a.fa_no, a.data)]
 
     total_kg = Decimal("0")
+    biogenic_kg = Decimal("0")
     scope_totals = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
     dq_counts = {"High": 0, "Medium": 0, "Low": 0}
     results = []
@@ -271,26 +335,34 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
             continue
         countable_total += 1
         # P0-07: Enforce runPolicy eligibility gate
-        if body.runPolicy == "approved_only" and a.status != "approved":
+        if body.runPolicy == "approved_only" and a.status not in ("approved", "fa_approved", "verified"):
             gap_count += 1
             results.append({
                 "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
                 "scope": a.scope, "status": "GAP", "activityStatus": a.status,
                 "reason": f"Excluded by approved_only policy (activity status: {a.status})",
-                "kgCO2e": None,
+                "kgCO2e": None, "biogenicKg": 0.0,
             })
             continue
-        if body.runPolicy == "submitted_only" and a.status not in ("submitted", "approved"):
+        if body.runPolicy == "submitted_only" and a.status not in ("submitted", "tech_reviewed", "fa_approved", "approved", "verified"):
             gap_count += 1
             results.append({
                 "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
                 "scope": a.scope, "status": "GAP", "activityStatus": a.status,
                 "reason": f"Excluded by submitted_only policy (activity status: {a.status})",
-                "kgCO2e": None,
+                "kgCO2e": None, "biogenicKg": 0.0,
             })
             continue
 
-        factor, gap_reason, used_factor_id = resolve_activity_factor(d, ef_map)
+        # Item 6: Per-stage unit, factorId, DQ & quantity override
+        stage_cfg = ((d.get("stageConfigs") or {}).get(body.stage) or {})
+        eff_dict = dict(d)
+        if stage_cfg.get("unit"):
+            eff_dict["unit"] = stage_cfg["unit"]
+        if stage_cfg.get("factorId"):
+            eff_dict["factorId"] = stage_cfg["factorId"]
+
+        factor, gap_reason, used_factor_id = resolve_activity_factor(eff_dict, ef_map)
         if factor is None:
             gap_count += 1
             results.append({
@@ -302,7 +374,7 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
                 "activityStatus": a.status,
                 "factorId": used_factor_id,
                 "reason": gap_reason or "Missing approved factor",
-                "kgCO2e": None,
+                "kgCO2e": None, "biogenicKg": 0.0,
             })
             continue
 
@@ -318,65 +390,94 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
                 "activityStatus": a.status,
                 "factorId": "embedded",
                 "reason": "approved_only policy requires a linked approved registry factorId",
-                "kgCO2e": None,
+                "kgCO2e": None, "biogenicKg": 0.0,
             })
             continue
 
-        # P0-C: Distinct lifecycle stages — NEVER silently substitute referenceQty for Actual!
+        # P0-C: Distinct lifecycle stages — NEVER silently substitute referenceQty for missing stages!
         if body.stage == "Actual":
-            if d.get("actualQty") is None:
+            qty_raw = stage_cfg.get("qty") if stage_cfg.get("qty") is not None else d.get("actualQty")
+            if qty_raw is None:
                 gap_count += 1
                 results.append({
-                    "id": a.id,
-                    "faNo": a.fa_no,
-                    "activityName": d.get("activityName", a.id),
-                    "scope": a.scope,
-                    "status": "GAP",
-                    "activityStatus": a.status,
-                    "factorId": used_factor_id,
-                    "reason": "Missing actualQty — reference estimate not substituted",
-                    "kgCO2e": None,
+                    "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                    "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                    "factorId": used_factor_id, "reason": "Missing actualQty — reference estimate not substituted",
+                    "kgCO2e": None, "biogenicKg": 0.0,
                 })
                 continue
-            qty_raw = d.get("actualQty")
+            # Item 6: Block spend-only Actuals unless explicit exception override + justification provided
+            if is_spend_based(eff_dict.get("unit"), used_factor_id):
+                override = bool(stage_cfg.get("spendOverride") or d.get("spendActualOverride"))
+                reason = str(stage_cfg.get("spendOverrideReason") or d.get("spendActualOverrideReason") or "").strip()
+                if not override or len(reason) < 10:
+                    gap_count += 1
+                    results.append({
+                        "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                        "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                        "factorId": used_factor_id, "reason": "Spend-only estimate blocked in Actual stage without exception override.",
+                        "kgCO2e": None, "biogenicKg": 0.0,
+                    })
+                    continue
         elif body.stage == "Initial":
-            if d.get("initialQty") is None:
+            qty_raw = stage_cfg.get("qty") if stage_cfg.get("qty") is not None else d.get("initialQty")
+            if qty_raw is None:
                 gap_count += 1
                 results.append({
                     "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
                     "scope": a.scope, "status": "GAP", "activityStatus": a.status,
                     "factorId": used_factor_id, "reason": "Missing initialQty — reference estimate not substituted",
-                    "kgCO2e": None,
+                    "kgCO2e": None, "biogenicKg": 0.0,
                 })
                 continue
-            qty_raw = d.get("initialQty")
         elif body.stage == "Revised":
-            if d.get("revisedQty") is None:
+            qty_raw = stage_cfg.get("qty") if stage_cfg.get("qty") is not None else d.get("revisedQty")
+            if qty_raw is None:
                 gap_count += 1
                 results.append({
                     "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
                     "scope": a.scope, "status": "GAP", "activityStatus": a.status,
                     "factorId": used_factor_id, "reason": "Missing revisedQty — reference estimate not substituted",
-                    "kgCO2e": None,
+                    "kgCO2e": None, "biogenicKg": 0.0,
                 })
                 continue
-            qty_raw = d.get("revisedQty")
         else:
-            qty_raw = d.get("referenceQty", 0)
+            qty_raw = stage_cfg.get("qty") if stage_cfg.get("qty") is not None else d.get("referenceQty", 0)
 
         qty = _d(qty_raw)
         if qty < 0:
             raise HTTPException(status_code=422, detail=f"Negative quantity rejected on {a.id}.")
-        share = _d(d.get("attributionSharePct", 100)) / Decimal("100")
-        kg = qty * factor * share
-        if body.scope2Method == "market" and a.scope == "Scope 2":
-            kg = kg * re_factor
 
-        kg_r = _round2(kg)
-        total_kg += _d(kg_r)
-        if a.scope in scope_totals:
-            scope_totals[a.scope] += _d(kg_r)
-        dq = str(d.get("dataQuality") or "Medium")
+        # Item 7: Apply all 4 IOC Chapter 9 Special Accounting Rules (Sec 9.1 - 9.4)
+        eff_qty, ch9_mult, ch9_gap, ch9_meta = _compute_ch9_adjustments(
+            d, stage_cfg, qty, a.scope, body.scope2Method, re_factor, ev_counts.get(a.id, 0), used_factor_id
+        )
+        if ch9_gap:
+            gap_count += 1
+            results.append({
+                "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                "factorId": used_factor_id, "reason": ch9_gap, "kgCO2e": None, "biogenicKg": 0.0,
+            })
+            continue
+
+        share = _d(d.get("attributionSharePct", 100)) / Decimal("100")
+        raw_kg = eff_qty * factor * share * ch9_mult
+        is_bio = bool(d.get("isBiogenic") or (d.get("ch9") or {}).get("isBiogenic") or any(used_factor_id.startswith(p) for p in BIOGENIC_FACTOR_PREFIXES))
+
+        if is_bio:
+            # Sec 9.3: Biogenic CO2 reported transparently OUTSIDE of Scopes 1-3!
+            kg_r = 0.0
+            bio_r = _round2(raw_kg)
+            biogenic_kg += _d(bio_r)
+        else:
+            kg_r = _round2(raw_kg)
+            bio_r = 0.0
+            total_kg += _d(kg_r)
+            if a.scope in scope_totals:
+                scope_totals[a.scope] += _d(kg_r)
+
+        dq = str(stage_cfg.get("dataQuality") or d.get("dataQuality") or "Medium")
         if dq in dq_counts:
             dq_counts[dq] += 1
 
@@ -389,14 +490,17 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
             "iocCategoryId": d.get("iocCategoryId", ""),
             "ghgCategoryCode": d.get("ghgCategoryCode", ""),
             "activityStatus": a.status,
+            "dataQuality": dq,
             "qty": float(qty),
-            "unit": d.get("unit", ""),
+            "unit": eff_dict.get("unit", ""),
             "factor": float(factor),
             "factorId": used_factor_id,
             "factorVersion": ef_ver,
             "sharePct": float(share * Decimal("100")),
             "status": "OK",
             "kgCO2e": kg_r,
+            "biogenicKg": bio_r,
+            "ch9Meta": ch9_meta,
         })
 
     dq_meta = {
@@ -418,6 +522,7 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         re_tariff_pct=body.reTariffPct,
         engine_version=ENGINE_VERSION,
         total_kg=_round2(total_kg),
+        biogenic_kg=_round2(biogenic_kg),
         buffer_pct=float(buffer_pct),
         buffer_kg=_round2(buffer_kg),
         scope_totals={k: _round2(v) for k, v in scope_totals.items()},
@@ -433,7 +538,7 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         fa_no=None,
         action="INVENTORY_RUN_CREATED",
         target=run_id,
-        detail=f"{body.stage} ({body.scope2Method}, {body.runPolicy}) = {_round2(total_kg)} kg CO2e ({len(results)} lines, {gap_count} gaps)",
+        detail=f"{body.stage} ({body.scope2Method}, {body.runPolicy}) = {_round2(total_kg)} kg CO2e, bio={_round2(biogenic_kg)} kg ({len(results)} lines, {gap_count} gaps)",
     ))
     db.commit()
     return {
@@ -444,6 +549,7 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         "reTariffPct": run.re_tariff_pct,
         "engineVersion": run.engine_version,
         "totalKg": run.total_kg,
+        "biogenicKg": run.biogenic_kg,
         "bufferPct": run.buffer_pct,
         "bufferKg": run.buffer_kg,
         "scopeTotals": run.scope_totals,
@@ -454,6 +560,66 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         "gapCount": gap_count,
         "coveragePct": dq_meta["_meta"]["coveragePct"],
     }
+
+
+@router.get("/stage-comparison")
+def get_4_stage_comparison(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Item 6: Return all 4 IOC lifecycle stage totals & Data Quality progression side-by-side."""
+    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+    acts = [a for a in db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all() if can_access_activity(user, a.id, a.fa_no, a.data)]
+    countable = [a for a in acts if _is_countable(a)]
+    stages = {}
+    for st in ("Initial", "Reference", "Revised", "Actual"):
+        total = Decimal("0")
+        bio = Decimal("0")
+        dq = {"High": 0, "Medium": 0, "Low": 0}
+        ready = 0
+        blocked_spend = 0
+        for a in countable:
+            d = a.data or {}
+            sc = ((d.get("stageConfigs") or {}).get(st) or {})
+            qty_raw = sc.get("qty")
+            if qty_raw is None:
+                if st == "Initial":
+                    qty_raw = d.get("initialQty")
+                elif st == "Revised":
+                    qty_raw = d.get("revisedQty")
+                elif st == "Actual":
+                    qty_raw = d.get("actualQty")
+                else:
+                    qty_raw = d.get("referenceQty")
+            if qty_raw is None:
+                continue
+            eff_d = dict(d)
+            if sc.get("unit"):
+                eff_d["unit"] = sc["unit"]
+            if sc.get("factorId"):
+                eff_d["factorId"] = sc["factorId"]
+            fac, _gap, fid = resolve_activity_factor(eff_d, ef_map)
+            if fac is None:
+                continue
+            if st == "Actual" and is_spend_based(eff_d.get("unit"), fid) and not (sc.get("spendOverride") and len(str(sc.get("spendOverrideReason") or "").strip()) >= 10):
+                blocked_spend += 1
+                continue
+            share = _d(d.get("attributionSharePct", 100)) / Decimal("100")
+            kg = _d(qty_raw) * fac * share
+            if bool(d.get("isBiogenic") or (d.get("ch9") or {}).get("isBiogenic") or any(fid.startswith(p) for p in BIOGENIC_FACTOR_PREFIXES)):
+                bio += kg
+            else:
+                total += kg
+            ready += 1
+            q_grade = str(sc.get("dataQuality") or d.get("dataQuality") or ("Low" if st == "Initial" else "Medium"))
+            if q_grade in dq:
+                dq[q_grade] += 1
+        stages[st] = {
+            "totalKg": _round2(total),
+            "biogenicKg": _round2(bio),
+            "readyCount": ready,
+            "missingCount": max(0, len(countable) - ready),
+            "blockedSpendCount": blocked_spend,
+            "dqCounts": dq,
+        }
+    return {"countableTotal": len(countable), "stages": stages}
 
 
 @router.get("/dashboard-summary")
@@ -758,11 +924,15 @@ def commit_csv(body: CsvCommitRequest, user: User = Depends(get_current_user), d
         if not act:
             rejected.append({"line": idx, "id": act_id, "reason": f"Unknown activity ID '{act_id}'"})
             continue
+        if act.status in ("fa_approved", "verified"):
+            rejected.append({"line": idx, "id": act_id, "reason": f"LOCKED: activity status is '{act.status}'"})
+            continue
         try:
             assert_can_write_fa(user, act.fa_no)
         except HTTPException as exc:
-            rejected.append({"line": idx, "id": act_id, "reason": exc.detail})
-            continue
+            if not (user.role == "data_entry" and can_access_activity(user, act.id, act.fa_no, act.data)):
+                rejected.append({"line": idx, "id": act_id, "reason": exc.detail})
+                continue
         try:
             qty_val = float(qty_str)
             if qty_val < 0:

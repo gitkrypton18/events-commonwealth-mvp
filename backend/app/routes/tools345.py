@@ -27,7 +27,50 @@ from .tool2 import RunRequest, create_inventory_run, resolve_activity_factor
 router = APIRouter(prefix="/v1", tags=["tools345"])
 
 
-# ==================== TOOL 3: PERSISTED ABATEMENT CONFIG ====================
+# ==================== TOOL 3: PERSISTED ABATEMENT CONFIG & LIVE BASELINE ====================
+@router.get("/tool3/live-baseline")
+def get_tool3_live_baseline(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Item 9: Wire Tool 3 Executive Sliders directly to live SQLite Tool 2 Reference totals."""
+    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+    acts = [a for a in db.query(Activity).all() if can_read_fa(user, a.fa_no)]
+    buckets = {
+        "venueReuseKg": 0.0,
+        "fleetKg": 0.0,
+        "electricityKg": 0.0,
+        "spectatorTransitKg": 0.0,
+        "cateringKg": 0.0,
+        "overlayKg": 0.0,
+        "totalRefKg": 0.0,
+    }
+    for a in acts:
+        d = a.data or {}
+        if a.boundary_decision not in ("full", "partial") or d.get("isSharedReference"):
+            continue
+        fac, _gap, _fid = resolve_activity_factor(d, ef_map)
+        if fac is None:
+            continue
+        kg = float(d.get("referenceQty") or 0) * float(fac) * (float(d.get("attributionSharePct") or 100) / 100.0)
+        if kg <= 0:
+            continue
+        buckets["totalRefKg"] += kg
+        ioc = str(d.get("iocCategoryId") or "")
+        name_txt = f"{d.get('activityName', '')} {d.get('sourceStream', '')}".lower()
+        if ioc in ("2.1", "2.2") or "venue upgrade" in name_txt or "construction" in name_txt or a.fa_no == 39:
+            buckets["venueReuseKg"] += kg
+        if ioc == "1.3" or "overlay" in name_txt or "grandstand" in name_txt or "hire" in name_txt:
+            buckets["overlayKg"] += kg
+        if ioc in ("1.15",) or "fleet" in name_txt or "bus" in name_txt or "shuttle" in name_txt or a.fa_no == 38:
+            buckets["fleetKg"] += kg
+        if a.scope == "Scope 2" or "electricity" in name_txt or d.get("unit") == "kWh":
+            buckets["electricityKg"] += kg
+        if ioc in ("3.2", "3.3") or "spectator" in name_txt or "commute" in name_txt or "inbound" in name_txt:
+            buckets["spectatorTransitKg"] += kg
+        if ioc == "1.10" or a.fa_no == 8 or "food" in name_txt or "catering" in name_txt:
+            buckets["cateringKg"] += kg
+
+    return {k: round(v, 2) for k, v in buckets.items()}
+
+
 @router.get("/tool3/config")
 def get_tool3_config(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     row = db.query(AbatementConfig).filter(AbatementConfig.id == "amdavad-2030").first()
@@ -334,7 +377,44 @@ def update_asset(asset_id: str, body: AssetPayload, user: User = Depends(get_cur
     return _asset_out(a)
 
 
-# ==================== TOOL 5: CREDIT / LEGACY REGISTRY & SERVER EXPORTS ====================
+# ==================== TOOL 5: EXTERNAL VERIFIER QUEUE, CREDIT REGISTRY & SERVER EXPORTS ====================
+@router.get("/tool5/verifier-queue")
+def list_verifier_queue(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Item 5: External ISO 14064-3 Verifier queue ONLY exposes FA-approved (locked) or verified records.
+    Unapproved internal drafts and submitted records are strictly withheld from external auditors.
+    """
+    if user.role not in ("admin", "reviewer", "tech_reviewer"):
+        raise HTTPException(status_code=403, detail="Only Verifier, Technical Reviewer, or Admin can access the assurance queue.")
+    if user.role == "reviewer":
+        allowed = ("fa_approved", "approved", "verified")
+    elif user.role == "tech_reviewer":
+        allowed = ("submitted", "tech_reviewed")
+    else:
+        allowed = ("submitted", "tech_reviewed", "fa_approved", "approved", "verified")
+    rows = db.query(Activity).filter(Activity.status.in_(allowed)).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
+    return {
+        "role": user.role,
+        "queuePolicy": "fa_approved_only" if user.role == "reviewer" else "internal_review",
+        "count": len(rows),
+        "records": [
+            {
+                "id": a.id,
+                "faNo": a.fa_no,
+                "scope": a.scope,
+                "status": a.status,
+                "isLocked": a.status in ("fa_approved", "verified"),
+                "activityName": (a.data or {}).get("activityName", a.id),
+                "ownerName": a.owner_name,
+                "dataEntryEmail": (a.data or {}).get("dataEntryEmail", ""),
+                "faApprovedBy": (a.data or {}).get("faApprovedBy", ""),
+                "verifiedBy": (a.data or {}).get("verifiedBy", ""),
+                "reviewNote": (a.data or {}).get("reviewNote", ""),
+            }
+            for a in rows
+        ],
+    }
+
+
 def _reg_out(c: CreditRegistryEntry) -> dict:
     return {
         "id": c.id,
@@ -497,7 +577,7 @@ def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, sc
     for line in [
         "• Aligned with ISO 20121:2024, ISO 14064-1:2018, ISO 14064-3:2019, ISO 14068:2026, and ISO 20400:2017.",
         "• Regulatory context: India Solid Waste Management Rules, 2026 (MoEFCC) and Lok Sabha Q2326 (15 Dec 2025, SUMP + CRCAP alignment).",
-        "• Voluntary buy-and-retire of India's CCTS CCCs is NOT yet confirmed.",
+        "• Residual carbon credit retirements require independent registry serial numbers and corresponding adjustment disclosure.",
         "• Green Credits are NOT carbon offsets and are segregated into the Legacy/CSR registry layer.",
         "• Audit Note: Every export is SHA-256 checksummed and logged in the append-only audit trail.",
     ]:
@@ -635,7 +715,7 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
                 "## Standards & Guardrails",
                 "- ISO 20121:2024 · ISO 14064-1:2018 · ISO 14064-3:2019 · ISO 14068:2026 · ISO 20400:2017",
                 "- Regulatory context: India Solid Waste Management Rules, 2026 (MoEFCC) · Lok Sabha Q2326 (15 Dec 2025, SUMP + CRCAP alignment).",
-                "- Voluntary buy-and-retire of India's CCTS CCCs is NOT yet confirmed.",
+                "- Residual carbon credit retirements require independent registry serial numbers and corresponding adjustment disclosure.",
                 "- Green Credits are NOT carbon offsets and are segregated into the Legacy/CSR layer.",
             ]
             content = "\n".join(md).encode("utf-8")

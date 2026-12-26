@@ -42,12 +42,13 @@ import {
   Tool1Tab,
   WizardAnswers,
 } from "../types";
-import { getStoredToken } from "../api/client";
+import { api, getStoredToken } from "../api/client";
 import { calcReferenceKg, formatKg, isCountable } from "../utils/calculations";
 import { canWriteAny, canWriteFa, isAdmin } from "../utils/permissions";
 import { BoundaryBadge, RatingBadge, ScopeBadge, StatusBadge } from "./Badge";
 import { ExcelHeatmapView, ExcelMatrixView, ExcelReadmeView } from "./ExcelWorkbookViews";
 import { Category29Checklist, InfraTable30Classifier, MaterialityMatrix } from "./Tool1Extras";
+import Tool1NestedPanel from "./Tool1NestedPanel";
 
 const EXCEL_FAS = excelFasRaw as ExcelFA[];
 const EXCEL_CATS = excelCategoriesRaw as ExcelCategory[];
@@ -70,6 +71,9 @@ interface Tool1HubProps {
     evidenceRef: string
   ) => void;
   onUpdateEventMeta: (meta: AppState["eventMeta"]) => void;
+  onRefreshState?: () => void;
+  advancedMode?: boolean;
+  onToggleAdvanced?: () => void;
 }
 
 const REG_PAGE_SIZE = 50;
@@ -85,8 +89,14 @@ export default function Tool1Hub({
   onUpdateCategoryChecklist,
   onSetRegisterDecision,
   onUpdateEventMeta,
+  onRefreshState,
+  advancedMode = false,
+  onToggleAdvanced,
 }: Tool1HubProps) {
   const [tab, setTab] = useState<Tool1Tab>("activities");
+  React.useEffect(() => {
+    if (!advancedMode && tab !== "activities") setTab("activities");
+  }, [advancedMode, tab]);
   const [excelSubView, setExcelSubView] = useState<"register" | "matrix" | "heatmap" | "readme">("matrix");
   const [only2029DryRun, setOnly2029DryRun] = useState(false);
   const [showEventConfig, setShowEventConfig] = useState(false);
@@ -291,10 +301,10 @@ export default function Tool1Hub({
     }
     if (a.isOcogFunded) {
       return {
-        classification: "INCLUDE — OCOG-Owned Activity",
+        classification: "INCLUDE — OC-Owned Activity",
         inclusionState: "include_ocog",
         boundaryDecision: "full",
-        branch: "Q1=Yes → Direct OCOG Control (100%)",
+        branch: "Q1=Yes → Direct OC (Organising Committee) Control (100%)",
         rationale:
           "Directly funded/controlled by the Amdavad 2030 Organising Committee. Enter full lifecycle emissions into the Games inventory.",
         color: "border-[#22A652]/40 bg-[#D9F0DC]/60 text-[#0F3D2E]",
@@ -302,12 +312,12 @@ export default function Tool1Hub({
     }
     if (a.isDirectConsequence && a.hasOcogInfluence && (a.isMaterialEmission || a.hasHighStakeholderInterest) && a.canEstimateReasonably) {
       return {
-        classification: "INCLUDE — Shared (OCOG + Delivery Partner)",
+        classification: "INCLUDE — Shared (OC (Organising Committee) + Delivery Partner)",
         inclusionState: "include_shared",
         boundaryDecision: "partial",
         branch: "Q1=No → Q2=Yes → Q3=Yes → Q4/Q5=Yes → Q6=Yes",
         rationale:
-          "Direct consequence of the Games with meaningful OCOG influence, materiality/stakeholder interest, and estimable data. Document attribution share (%) and MoU proof.",
+          "Direct consequence of the Games with meaningful OC (Organising Committee) influence, materiality/stakeholder interest, and estimable data. Document attribution share (%) and MoU proof.",
         color: "border-amber-300 bg-amber-50 text-amber-900",
       };
     }
@@ -318,7 +328,7 @@ export default function Tool1Hub({
         boundaryDecision: "full",
         branch: "Q1=No → Q2=Yes → Q3=No → Q4/Q5=Yes → Q6=Yes",
         rationale:
-          "Outside direct OCOG funding/control but a direct, material consequence of the Games (e.g., spectator travel or hotel stays). Track in Sphere 3 Associated Activities.",
+          "Outside direct OC (Organising Committee) funding/control but a direct, material consequence of the Games (e.g., spectator travel or hotel stays). Track in Sphere 3 Associated Activities.",
         color: "border-sky-300 bg-sky-50 text-sky-900",
       };
     }
@@ -339,7 +349,7 @@ export default function Tool1Hub({
       boundaryDecision: "excluded",
       branch: "Q1=No → Materiality / Consequence Not Met",
       rationale:
-        "Not funded by the OCOG and fails materiality/direct-consequence criteria. Retain exclusion record and supporting proof in Tool 1 Evidence Locker.",
+        "Not funded by the OC (Organising Committee) and fails materiality/direct-consequence criteria. Retain exclusion record and supporting proof in Tool 1 Evidence Locker.",
       color: "border-slate-300 bg-slate-50 text-slate-800",
     };
   }, [wizAnswers]);
@@ -378,15 +388,16 @@ export default function Tool1Hub({
       faName: faObj?.name || `FA ${newActivity.faNo}`,
       activityName: newActivity.activityName.trim(),
       description: newActivity.description.trim() || `${newActivity.emissionSource} — ${newActivity.sourceStream}`,
-      iocCategoryId: newActivity.iocCategoryId,
-      ghgCategoryCode: newActivity.ghgCategoryCode,
+      iocCategoryId: "", // Item 1: Auto-mapped by backend engine to 29 IOC categories
+      ghgCategoryCode: "",
+      autoMap: true,
       scope: newActivity.scope,
       responsibilitySphere:
         newActivity.boundaryDecision === "excluded"
           ? "Not Owned"
           : newActivity.boundaryDecision === "partial"
           ? "Shared"
-          : "OCOG",
+          : "OC",
       inclusionState:
         newActivity.boundaryDecision === "excluded"
           ? "excluded"
@@ -510,7 +521,7 @@ export default function Tool1Hub({
       iocCategoryId: row.scope === "Scope 2" ? "1.5" : "1.19",
       ghgCategoryCode: row.categoryCode,
       scope: row.scope as ScopeType,
-      responsibilitySphere: isShared ? "Shared" : row.scope === "Scope 3" ? "Delivery Partner" : "OCOG",
+      responsibilitySphere: isShared ? "Shared" : row.scope === "Scope 3" ? "Delivery Partner" : "OC",
       inclusionState: isShared ? "include_shared" : "unresolved",
       boundaryDecision: isShared ? "excluded" : "unresolved",
       attributionSharePct: isShared ? 0 : 100,
@@ -584,7 +595,7 @@ export default function Tool1Hub({
       ghgCategoryCode: wizAnswers.isPreElectionPlanned ? "3.2" : "3.1",
       scope: wizAnswers.isOcogFunded ? "Scope 1" : "Scope 3",
       responsibilitySphere: wizAnswers.isOcogFunded
-        ? "OCOG"
+        ? "OC"
         : wizardOutcome.boundaryDecision === "excluded"
         ? "Not Owned"
         : "Shared",
@@ -670,18 +681,20 @@ export default function Tool1Hub({
 
   return (
     <div className="space-y-5">
-      {/* Header Banner */}
+      {/* Header Banner — calm, plain-English in Simple Mode */}
       <div className="ew-card p-5 bg-gradient-to-r from-[#0F3D2E] to-[#175742] text-white border-0">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <p className="text-kicker text-[#D9F0DC]/90 mb-1">Tool 1 · Full Governance Gatekeeper · ISO 14064-1 &amp; 14064-3 Ready</p>
+            <p className="text-kicker text-[#D9F0DC]/90 mb-1">
+              {advancedMode ? "Step 1 · Full Boundary & Reference Hub" : "Step 1 of 5 · Plan Activities"}
+            </p>
             <h1 className="font-heading text-2xl font-bold tracking-tight">
-              Boundary, Ownership &amp; Monitoring Plan Hub
+              {advancedMode ? "Boundary, Ownership & Monitoring Plan Hub" : "List Your Activities & Assign Owners"}
             </h1>
-            <p className="text-sm text-[#D9F0DC]/85 mt-1 max-w-3xl">
-              Enforces <strong>&ldquo;No Owner, No Save&rdquo;</strong>, <strong>hard proof gates</strong> for Excluded/Shared rows,
-              <strong> ISO 14064-1 significance checks</strong>, <strong>IOC Table 30 infrastructure rules</strong>,
-              <strong> multi-service partner tabs</strong>, and <strong>editable ISO 14064-3 Monitoring Plans</strong>.
+            <p className="text-sm text-[#D9F0DC]/85 mt-1 max-w-2xl">
+              {advancedMode
+                ? "Full consultant view: inline Gates 1 & 2, nested hierarchy, 8-Q Wizard, IOC Table 30, 553-row Excel Register, 29-Category Checklist, and 23 GHG Reference."
+                : "Add plain-English activities below, click a row to answer 2 quick Yes/No checks, add equipment/fuel, and assign who enters the bill."}
             </p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
@@ -736,34 +749,47 @@ export default function Tool1Hub({
         </div>
       )}
 
-      {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap gap-2 no-print">
-        {tabs.map((t) => {
-          const active = tab === t.key;
-          return (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                active
-                  ? "bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-sm"
-                  : "bg-white text-[#102A2A] border-[#DCE9E0] hover:border-[#22A652] hover:bg-[#F8FBF6]"
-              }`}
-            >
-              {t.icon}
-              <span>{t.label}</span>
-              {t.badge && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                    active ? "bg-white/20 text-white" : "bg-[#D9F0DC] text-[#0F3D2E]"
-                  }`}
-                >
-                  {t.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Sub-navigation Tabs — tucked neatly in Simple Mode */}
+      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+        <div className="flex flex-wrap gap-2">
+          {(advancedMode ? tabs : tabs.filter((t) => t.key === "activities")).map((t) => {
+            const active = tab === t.key;
+            return (
+              <button
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                  active
+                    ? "bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-sm"
+                    : "bg-white text-[#102A2A] border-[#DCE9E0] hover:border-[#22A652] hover:bg-[#F8FBF6]"
+                }`}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+                {t.badge && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      active ? "bg-white/20 text-white" : "bg-[#D9F0DC] text-[#0F3D2E]"
+                    }`}
+                  >
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {onToggleAdvanced && (
+          <button
+            type="button"
+            onClick={onToggleAdvanced}
+            className="text-xs font-semibold text-[#526B63] hover:text-[#0F3D2E] underline decoration-[#22A652]/50 underline-offset-4"
+          >
+            {advancedMode
+              ? "Hide Reference & Excel Sheets (Simple Mode)"
+              : "Show Excel Workbook, Wizard & Reference Sheets (Advanced)"}
+          </button>
+        )}
       </div>
 
       {/* ================== TAB 1: ACTIVITIES & SOURCES ================== */}
@@ -834,6 +860,33 @@ export default function Tool1Hub({
                   className="px-3 py-2 rounded-xl text-xs font-semibold border border-[#DCE9E0] bg-white text-[#0F3D2E] hover:border-[#22A652]"
                 >
                   Boundary &amp; SEA Config
+                </button>
+              )}
+              {canWriteAny(currentUser) && getStoredToken() && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const targetFa = currentUser.assignedFaNos[0] || (faFilter !== "all" ? Number(faFilter) : 0);
+                    if (!targetFa) {
+                      setPromotedBanner("Select a specific Functional Area filter first to flag it Non-Emitting / Administrative.");
+                      return;
+                    }
+                    const reason = window.prompt(
+                      `Flag ALL draft activities in FA ${String(targetFa).padStart(2, "0")} as Non-Emitting / Administrative. Enter one-line justification:`,
+                      "Purely administrative Functional Area with no material direct or indirect Games emissions."
+                    );
+                    if (!reason || reason.trim().length < 10) return;
+                    try {
+                      const res = await api.markFaNonEmitting(targetFa, reason.trim());
+                      setPromotedBanner(`FA ${String(targetFa).padStart(2, "0")} flagged Non-Emitting (${res.updatedCount} activities updated).`);
+                      onRefreshState?.();
+                    } catch (err) {
+                      setPromotedBanner(err instanceof Error ? err.message : "Failed to flag FA Non-Emitting");
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                >
+                  Flag FA Non-Emitting
                 </button>
               )}
               {canWriteAny(currentUser) && (
@@ -1013,37 +1066,13 @@ export default function Tool1Hub({
                     className="w-full rounded-lg border border-[#DCE9E0] px-3 py-2"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">IOC Category (29)</span>
-                  <select
-                    value={newActivity.iocCategoryId}
-                    onChange={(e) => setNewActivity({ ...newActivity, iocCategoryId: e.target.value })}
-                    className="w-full rounded-lg border border-[#DCE9E0] px-3 py-2 bg-white"
-                  >
-                    {IOC_CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>{c.id} · {c.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-semibold">GHG Category (23)</span>
-                  <select
-                    value={newActivity.ghgCategoryCode}
-                    onChange={(e) => {
-                      const cat = EXCEL_CATS.find((c) => c.code === e.target.value);
-                      setNewActivity({
-                        ...newActivity,
-                        ghgCategoryCode: e.target.value,
-                        scope: (cat?.scope as ScopeType) || newActivity.scope,
-                      });
-                    }}
-                    className="w-full rounded-lg border border-[#DCE9E0] px-3 py-2 bg-white"
-                  >
-                    {EXCEL_CATS.map((c) => (
-                      <option key={c.code} value={c.code}>{c.code} ({c.scope}) · {c.category}</option>
-                    ))}
-                  </select>
-                </label>
+                {/* Item 1: Removed complex IOC (29) & GHG (23) codes from Functional Area input screen — backend auto-maps! */}
+                <div className="md:col-span-2 rounded-lg bg-[#D9F0DC]/40 border border-[#22A652]/30 px-3 py-2 text-[11px] text-[#0F3D2E] flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-[#22A652] shrink-0" />
+                  <span>
+                    <strong>Automatic Classification:</strong> Just enter your plain-English operational activity above. The backend automatically maps it to the 29 IOC categories and Scope 1/2/3 in the background.
+                  </span>
+                </div>
                 <label className="space-y-1">
                   <span className="font-semibold">Attribution Share (%)</span>
                   <input
@@ -1177,6 +1206,11 @@ export default function Tool1Hub({
                                   2029 Dry-Run
                                 </span>
                               )}
+                              {a.isDraftSuggestion && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                                  {a.suggestionStatus || "Draft Suggestion"}
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-[#526B63]">
                               {a.id} · {a.emissionSource} → {a.sourceStream}
@@ -1225,7 +1259,11 @@ export default function Tool1Hub({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-kicker text-[#22A652]">{selectedActivity.id}</span>
                       <div className="flex items-center gap-1.5">
-                        {canWriteFa(currentUser, selectedActivity.faNo) ? (
+                        {["fa_approved", "verified"].includes(selectedActivity.status) ? (
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-[#0F3D2E] text-white font-semibold inline-flex items-center gap-1">
+                            <Lock className="w-3 h-3" /> Locked
+                          </span>
+                        ) : canWriteFa(currentUser, selectedActivity.faNo) ? (
                           <>
                             <button
                               onClick={() => {
@@ -1282,7 +1320,7 @@ export default function Tool1Hub({
                     <div className="text-xs font-bold text-[#0F3D2E]">
                       Evidence Locker ({selectedActivity.evidence.length})
                     </div>
-                    {canWriteFa(currentUser, selectedActivity.faNo) && (
+                    {canWriteFa(currentUser, selectedActivity.faNo) && !["fa_approved", "verified"].includes(selectedActivity.status) && (
                     <div className="flex flex-col gap-1.5 bg-[#F8FBF6] p-2.5 rounded-lg border border-[#DCE9E0]">
                       <input
                         value={evLabel}
@@ -1399,7 +1437,7 @@ export default function Tool1Hub({
                               <Download className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canWriteFa(currentUser, selectedActivity.faNo) && (
+                          {canWriteFa(currentUser, selectedActivity.faNo) && !["fa_approved", "verified"].includes(selectedActivity.status) && (
                             <button
                               onClick={() => onRemoveEvidence(selectedActivity.id, ev.id)}
                               className="text-slate-400 hover:text-rose-600 p-1"
@@ -1412,6 +1450,14 @@ export default function Tool1Hub({
                       </div>
                     ))}
                   </div>
+
+                  {/* Items 2, 3, 4 & 5: Inline Gates 1 & 2, Nested Sources->Streams->Metering, Auto-Login Provisioning & Multi-Step Lock */}
+                  <Tool1NestedPanel
+                    activity={selectedActivity}
+                    currentUser={currentUser}
+                    onRefresh={() => onRefreshState?.()}
+                    onUpdateActivity={(rec) => onUpsertActivity(rec, false)}
+                  />
                 </>
               ) : (
                 <div className="text-xs text-[#526B63]">Select an activity row to inspect and edit.</div>
@@ -1524,7 +1570,7 @@ export default function Tool1Hub({
                       }
                       className="w-full rounded-lg border border-[#DCE9E0] px-3 py-2 bg-white"
                     >
-                      <option value="OCOG">OCOG</option>
+                      <option value="OC">OC (Organising Committee)</option>
                       <option value="Shared">Shared</option>
                       <option value="Delivery Partner">Delivery Partner</option>
                       <option value="Not Owned">Not Owned</option>
@@ -1563,7 +1609,7 @@ export default function Tool1Hub({
                     <div className="grid grid-cols-3 gap-2">
                       {([
                         { k: "carbonImpact", lbl: "Carbon Impact" },
-                        { k: "ocogInfluence", lbl: "OCOG Influence" },
+                        { k: "ocogInfluence", lbl: "OC (Organising Committee) Influence" },
                         { k: "stakeholderInterest", lbl: "Stakeholder Int." },
                       ] as const).map((m) => {
                         const cur = editingActivity.materiality || { carbonImpact: 3, ocogInfluence: 3, stakeholderInterest: 3 };
@@ -1639,9 +1685,9 @@ export default function Tool1Hub({
               </div>
               <div className="space-y-2">
                 {[
-                  { key: "isOcogFunded", q: "Q1. Is this activity funded directly by the Amdavad 2030 OCOG?" },
+                  { key: "isOcogFunded", q: "Q1. Is this activity funded directly by the Amdavad 2030 OC (Organising Committee)?" },
                   { key: "isDirectConsequence", q: "Q2. Is it a direct consequence of staging the Commonwealth Games 2030?" },
-                  { key: "hasOcogInfluence", q: "Q3. Does the OCOG have meaningful operational control or contractual influence?" },
+                  { key: "hasOcogInfluence", q: "Q3. Does the OC (Organising Committee) have meaningful operational control or contractual influence?" },
                   { key: "isMaterialEmission", q: "Q4. Are its expected GHG emissions material to the Games footprint?" },
                   { key: "hasHighStakeholderInterest", q: "Q5. Does it carry high stakeholder/public interest (Birmingham 2022 rule)?" },
                   { key: "canEstimateReasonably", q: "Q6. Can emissions be reasonably measured or estimated with documented assumptions?" },
@@ -1941,7 +1987,7 @@ export default function Tool1Hub({
                       iocCategoryId: scope === "Scope 2" ? "1.5" : "1.19",
                       ghgCategoryCode: catCode,
                       scope,
-                      responsibilitySphere: rating === "Shared" ? "Shared" : "OCOG",
+                      responsibilitySphere: rating === "Shared" ? "Shared" : "OC",
                       inclusionState: rating === "Shared" ? "include_shared" : "unresolved",
                       boundaryDecision: rating === "Shared" ? "excluded" : "unresolved",
                       attributionSharePct: rating === "Shared" ? 0 : 100,

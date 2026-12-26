@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from .config import settings
 from .db import engine, init_db
-from .routes import audit, auth, data, evidence, register_engine, tool2, tools345
+from .routes import audit, auth, data, evidence, register_engine, tool1_hierarchy, tool2, tools345
 
 
 @asynccontextmanager
@@ -59,6 +59,7 @@ app.include_router(data.router)
 app.include_router(evidence.router)
 app.include_router(audit.router)
 app.include_router(register_engine.router)
+app.include_router(tool1_hierarchy.router)
 app.include_router(tool2.router)
 app.include_router(tools345.router)
 

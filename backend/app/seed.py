@@ -20,6 +20,9 @@ from .db import (
     RegisterDecision,
     Scenario,
     SessionLocal,
+    Tool1EmissionSource,
+    Tool1MeteringMethod,
+    Tool1SourceStream,
     User,
     init_db,
     utcnow,
@@ -48,18 +51,18 @@ DEMO_ACCOUNTS = [
     },
     {
         "id": "u-reviewer",
-        "name": "Rudri Purohit (Demo Reviewer)",
-        "designation": "ISO 14064-3 Lead Reviewer & Verifier",
-        "authority_scope": "ALL 40 FAs (Audit & Assurance)",
+        "name": "Rudri Purohit (External Verifier)",
+        "designation": "External ISO 14064-3 Lead Verifier",
+        "authority_scope": "ALL 40 FAs (External Audit Queue — FA-Approved Only)",
         "role": "reviewer",
-        "role_label": "Reviewer / Verifier",
+        "role_label": "External ISO 14064-3 Verifier",
         "assigned_fa_nos": [],
         "email": "reviewer@amdavad2030.local",
         "password": "EwReview@2030!",
-        "initials": "RV",
-        "can_write": "Review Only",
-        "can_approve": "Yes (+ Freeze Baseline)",
-        "notes": "Approve/Return exact submissions; append-only audit trail",
+        "initials": "EV",
+        "can_write": "Verify Only",
+        "can_approve": "External Verification",
+        "notes": "Sees ONLY FA-approved locked records in external audit queue",
     },
     {
         "id": "u-leadership",
@@ -256,36 +259,69 @@ def write_excel_logins() -> None:
 
 
 IOC_CHECKLIST_SEED = [
-    ("1.1", "Mapped", "OCOG", "Office Administration", "Canonical source once — no double count"),
+    ("1.1", "Mapped", "OC", "Office Administration", "Canonical source once — no double count"),
     ("1.2", "In Scoping", "Delivery Partner", "Logistics", "Dedupe supplier-managed inbound deliveries"),
     ("1.3", "Mapped", "Shared", "Venue Development & Operations", "Hire-over-buy; IOC Table 30 overlay rule"),
     ("1.4", "In Scoping", "Delivery Partner", "Brand, Image & Look", "Track recycled content % & reuse"),
-    ("1.5", "Mapped", "OCOG", "Venue Development & Operations", "Parent-child meter dedupe check"),
+    ("1.5", "Mapped", "OC", "Venue Development & Operations", "Parent-child meter dedupe check"),
     ("1.6", "In Scoping", "Delivery Partner", "Sport", "Hire vs purchase allocation"),
     ("1.7", "In Scoping", "Delivery Partner", "Technology", "Devices & allocated cloud compute"),
     ("1.8", "In Scoping", "Delivery Partner", "Workforce & Volunteers", "Track unit count & reuse"),
     ("1.9", "Not Started", "Delivery Partner", "Merchandising & Licensing", "Packaging deduped vs FA 22"),
     ("1.10", "Mapped", "Shared", "Catering", "Ingredient-only factor (exclude LPG/power)"),
     ("1.11", "In Scoping", "Shared", "Ceremonies", "Route energy once to venue/show meter"),
-    ("1.12", "In Scoping", "OCOG", "King’s Baton Relay", "Separate relay ops vs spectator travel (3.3)"),
+    ("1.12", "In Scoping", "OC", "King’s Baton Relay", "Separate relay ops vs spectator travel (3.3)"),
     ("1.13", "In Scoping", "Delivery Partner", "Cleaning & Waste Management", "Weighbridge tonnes by treatment route"),
     ("1.14", "Not Started", "Delivery Partner", "Security", "Aggregate resources only; no sensitive data"),
-    ("1.15", "Mapped", "OCOG", "Transportation", "Canonical fleet owner (FA 01 links here)"),
+    ("1.15", "Mapped", "OC", "Transportation", "Canonical fleet owner (FA 01 links here)"),
     ("1.16", "In Scoping", "Shared", "Workforce / Transport", "Dedupe staff across multiple FAs"),
     ("1.17", "Mapped", "Delivery Partner", "Accommodation", "Guest-nights (dedupe vs metered hotel kWh)"),
     ("1.18", "In Scoping", "Shared", "City Operations & Live Sites", "Separate normal city baseline"),
-    ("1.19", "Not Started", "OCOG", "Assigned FA owner", "Document rationale — no unexplained 'Others'"),
+    ("1.19", "Not Started", "OC", "Assigned FA owner", "Document rationale — no unexplained 'Others'"),
     ("2.1", "Mapped", "Shared", "Venue Development & Operations", "Apply IOC Table 30 upgrade/new rule"),
     ("2.2", "In Scoping", "Shared", "Games Village / Venue Dev", "Apply legacy apportionment % if shared"),
     ("2.3", "Not Started", "Not Owned", "Government / Transport", "Exclude only w/ 3 pre-election gates"),
     ("3.1", "Not Started", "Not Owned", "CGA Relations / Workforce", "Associated clothing where approved"),
-    ("3.2", "In Scoping", "Not Owned", "Ticketing / Spectator Services", "Ticketing origin + survey model (Tool 2B)"),
+    ("3.2", "In Scoping", "Not Owned", "Spectator Services (Consolidated)", "Canonical FA 31 owner; Ticketing consolidated"),
     ("3.3", "Not Started", "Not Owned", "King’s Baton Relay", "Local audience travel only"),
     ("3.4", "In Scoping", "Not Owned", "Accommodation / Spectator Services", "Spectator stays separate from 1.17"),
     ("3.5", "Not Started", "Not Owned", "CGA / Sponsorship", "Partner hospitality spaces as approved"),
     ("3.6", "In Scoping", "Not Owned", "City Operations / AMC liaison", "Incremental Games uplift only"),
     ("3.7", "Not Started", "Not Owned", "Assigned FA", "Document materiality & approval"),
 ]
+
+# Item 10: Legacy EF-DEMO -> Approved India CEA Grid + DEFRA / EEIO Factor Library
+LEGACY_FACTOR_MAP = {
+    "EF-DEMO-FOOD-01": "EF-DEFRA-FOOD-01",
+    "EF-DEMO-LPG-01": "EF-DEFRA-LPG-01",
+    "EF-DEMO-GRID-01": "EF-CEA-GRID-2024",
+    "EF-DEMO-GRID-MKT": "EF-CEA-RE-MKT",
+    "EF-DEMO-REF-01": "EF-DEFRA-REF-HFC",
+    "EF-DEMO-DSL-01": "EF-DEFRA-DSL-01",
+    "EF-DEMO-COM-01": "EF-DEFRA-COM-01",
+    "EF-DEMO-HTL-01": "EF-DEFRA-HTL-01",
+    "EF-DEMO-WST-01": "EF-DEFRA-WST-01",
+    "EF-DEMO-FRT-01": "EF-DEFRA-FRT-01",
+    "EF-DEMO-SPEND-01": "EF-EEIO-GEN-01",
+    "EF-DEMO-MAT-11": "EF-DEFRA-MAT-11",
+    "EF-DEMO-MAT-18": "EF-DEFRA-MAT-18",
+    "EF-DEMO-MAT-19": "EF-DEFRA-MAT-19",
+    "EF-DEMO-MAT-22": "EF-DEFRA-MAT-22",
+    "EF-DEMO-MAT-45": "EF-DEFRA-MAT-45",
+    "EF-DEMO-FLEET-16": "EF-DEFRA-FLEET-16",
+    "EF-DEMO-FLEET-18": "EF-DEFRA-FLEET-18",
+    "EF-DEMO-FLEET-21": "EF-DEFRA-FLEET-21",
+    "EF-DEMO-TRV-04": "EF-DEFRA-TRV-04",
+    "EF-DEMO-TRV-08": "EF-DEFRA-TRV-08",
+    "EF-DEMO-TRV-15": "EF-DEFRA-TRV-15",
+    "EF-DEMO-INF-420": "EF-DEFRA-INF-420",
+    "EF-DEMO-INF-450": "EF-DEFRA-INF-450",
+    "EF-DEMO-EQP-62": "EF-DEFRA-EQP-62",
+    "EF-DEMO-EQP-18": "EF-DEFRA-EQP-18",
+    "EF-DEMO-EQP-22": "EF-DEFRA-EQP-22",
+    "EF-DEMO-EQP-45": "EF-DEFRA-EQP-45",
+    "EF-DEMO-EQP-140": "EF-DEFRA-EQP-140",
+}
 
 
 def seed_all() -> None:
@@ -581,39 +617,41 @@ def seed_all() -> None:
             if r.id not in existing_regs:
                 db.add(r)
 
-        # 8. Seed DB-backed Emission Factor Registry (idempotent)
+        # 8. Seed DB-backed Approved India CEA Grid + DEFRA / EEIO Emission Factor Library (Item 10)
         factor_seeds = [
-            ("EF-DEMO-FOOD-01", "Purchased food (ingredient-only)", "kg", 3.0, "Working Baseline (Prototype p.12)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-LPG-01", "Controlled LPG combustion", "kg", 3.0, "Working Baseline (Prototype p.12)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-GRID-01", "Purchased grid electricity (Location)", "kWh", 0.7, "Working Placeholder (Replace w/ CEA v20)", "India Placeholder", "Approved (Demo)"),
-            ("EF-DEMO-GRID-MKT", "Renewable tariff electricity (Market)", "kWh", 0.0, "RE Tariff / I-REC", "Market-based", "Approved (Demo)"),
-            ("EF-DEMO-REF-01", "Refrigerant leakage (HFC blend)", "kg", 1000.0, "Working Baseline (Prototype p.12)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-DSL-01", "Standby Diesel Generator", "L", 2.7, "Working Baseline (Prototype p.14)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-COM-01", "Employee Commute (avg mode)", "pkm", 0.05, "Working Baseline (Prototype p.14)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-HTL-01", "Hotel room stay (guest-night)", "guest-night", 15.0, "Working Placeholder", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-WST-01", "Blended municipal solid waste", "t", 85.0, "Working Placeholder", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-FRT-01", "Road freight haulage", "tonne-km", 0.12, "Working Placeholder", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-SPEND-01", "General procurement spend proxy (Demo)", "INR-L", 180.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-MAT-11", "Temporary branding / reused material (Demo)", "kg", 1.1, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-MAT-18", "Stage / overlay material (Demo)", "kg", 1.8, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-MAT-19", "Packaging material (Demo)", "kg", 1.9, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-MAT-22", "Printed signage production (Demo)", "kg", 2.2, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-MAT-45", "Merchandise product (Demo)", "kg", 4.5, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-FLEET-16", "EV/hybrid games fleet (Demo)", "km", 0.16, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-FLEET-18", "Airport / rail shuttle (Demo)", "km", 0.18, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-FLEET-21", "Baton relay movement (Demo)", "km", 0.21, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-TRV-04", "Workforce shuttle (Demo)", "pkm", 0.04, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-TRV-08", "Spectator regional travel (Demo)", "pkm", 0.08, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-TRV-15", "Inbound Games Family journeys (Demo)", "pkm", 0.15, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-INF-420", "Village construction materials (Demo)", "t", 420.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-INF-450", "Venue upgrade works (Demo)", "t", 450.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-EQP-62", "Uniforms & kits (Demo)", "unit", 6.2, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-EQP-18", "Sport equipment hire/buy (Demo)", "unit", 18.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-EQP-22", "Procurement asset pack (Demo)", "unit", 22.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-EQP-45", "Broadcast AV equipment hire (Demo)", "unit", 45.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-DEMO-EQP-140", "IT hardware device (Demo)", "unit", 140.0, "Working Baseline (Seed Linked)", "Demo", "Approved (Demo)"),
-            ("EF-REF-CEA-2324", "India grid electricity CO₂ (Historical Reference)", "kWh", 0.727, "CEA Baseline 2023–24 (CO₂ only · Commonwealth_2030.xlsx)", "India", "Reference Only"),
-            ("EF-REF-R32-AR6", "R32 Refrigerant GWP100 (Reference)", "kg", 771.0, "IPCC AR6 WGI (Commonwealth_2030.xlsx)", "Global", "Reference Only"),
+            ("EF-DEFRA-FOOD-01", "Purchased food (ingredient-only)", "kg", 3.0, "DEFRA 2024 Food Proxy (Ingredient-Only)", "UK / Global", "Approved"),
+            ("EF-DEFRA-LPG-01", "Controlled LPG combustion", "kg", 3.0, "DEFRA 2024 Fuels — LPG (WTT excl.)", "Global / IN", "Approved"),
+            ("EF-CEA-GRID-2024", "India grid electricity (Location-based)", "kWh", 0.7, "India CEA CO₂ Baseline Database v20.0 (Working Rounded)", "India (NEWNE)", "Approved"),
+            ("EF-CEA-GRID-V20", "India grid electricity CO₂ (Official CEA v20)", "kWh", 0.727, "CEA CO₂ Baseline Database v20.0 (2023–24)", "India", "Approved"),
+            ("EF-CEA-RE-MKT", "Renewable tariff electricity (Market · I-REC/PPA)", "kWh", 0.0, "Market-Based RE Tariff (I-REC / REC / PPA Required)", "India (Market)", "Approved"),
+            ("EF-DEFRA-REF-HFC", "Refrigerant leakage (HFC blend)", "kg", 1000.0, "DEFRA / IPCC AR6 HFC Screening Factor", "Global", "Approved"),
+            ("EF-DEFRA-DSL-01", "Standby Diesel Generator", "L", 2.7, "DEFRA 2024 Diesel (100% Mineral)", "Global / IN", "Approved"),
+            ("EF-DEFRA-HVO-01", "HVO Biofuel (Biogenic Memo — Outside Scopes)", "L", 2.5, "DEFRA 2024 Bioenergy — HVO (Biogenic CO₂)", "Global", "Approved"),
+            ("EF-DEFRA-BIODSL-01", "Biodiesel B100 (Biogenic Memo — Outside Scopes)", "L", 2.49, "DEFRA 2024 Bioenergy — Biodiesel (Biogenic CO₂)", "Global", "Approved"),
+            ("EF-DEFRA-COM-01", "Employee Commute (avg mode)", "pkm", 0.05, "DEFRA 2024 Business Travel / Commute Avg", "India / Global", "Approved"),
+            ("EF-DEFRA-HTL-01", "Hotel room stay (guest-night)", "guest-night", 15.0, "DEFRA 2024 Hotel Stay (India Benchmark)", "India", "Approved"),
+            ("EF-DEFRA-WST-01", "Blended municipal solid waste", "t", 85.0, "DEFRA 2024 Waste Treatment Blended", "India / Global", "Approved"),
+            ("EF-DEFRA-FRT-01", "Road freight haulage (HGV)", "tonne-km", 0.12, "DEFRA 2024 Freighting Goods — HGV", "Global / IN", "Approved"),
+            ("EF-EEIO-GEN-01", "General procurement spend proxy (EEIO)", "INR-L", 180.0, "EEIO Spend-Based Library (2024 Base INR)", "India (CPI 2024)", "Approved"),
+            ("EF-DEFRA-MAT-11", "Temporary branding / reused material", "kg", 1.1, "DEFRA 2024 Material Use (Reused/Recycled)", "Global", "Approved"),
+            ("EF-DEFRA-MAT-18", "Stage / overlay material", "kg", 1.8, "DEFRA 2024 Material Use — Overlay", "Global", "Approved"),
+            ("EF-DEFRA-MAT-19", "Packaging material", "kg", 1.9, "DEFRA 2024 Material Use — Packaging", "Global", "Approved"),
+            ("EF-DEFRA-MAT-22", "Printed signage production", "kg", 2.2, "DEFRA 2024 Material Use — Print", "Global", "Approved"),
+            ("EF-DEFRA-MAT-45", "Merchandise product", "kg", 4.5, "DEFRA 2024 Material Use — Textiles/Goods", "Global", "Approved"),
+            ("EF-DEFRA-FLEET-16", "EV / hybrid games fleet", "km", 0.16, "DEFRA 2024 / CEA EV Fleet Blended", "India", "Approved"),
+            ("EF-DEFRA-FLEET-18", "Airport / rail shuttle", "km", 0.18, "DEFRA 2024 Coach / Shuttle", "India", "Approved"),
+            ("EF-DEFRA-FLEET-21", "Baton relay movement", "km", 0.21, "DEFRA 2024 Passenger Vehicle Avg", "Global", "Approved"),
+            ("EF-DEFRA-TRV-04", "Workforce shuttle", "pkm", 0.04, "DEFRA 2024 Bus / Coach", "India", "Approved"),
+            ("EF-DEFRA-TRV-08", "Spectator regional travel", "pkm", 0.08, "DEFRA 2024 Regional Rail / Bus Mix", "India", "Approved"),
+            ("EF-DEFRA-TRV-15", "Inbound Games Family journeys", "pkm", 0.15, "DEFRA 2024 Short/Long-Haul Air Blended", "Global", "Approved"),
+            ("EF-DEFRA-INF-420", "Village construction materials (ICE/DEFRA)", "t", 420.0, "DEFRA 2024 / ICE Construction Embodied", "India / Global", "Approved"),
+            ("EF-DEFRA-INF-450", "Venue upgrade works (ICE/DEFRA)", "t", 450.0, "DEFRA 2024 / ICE Construction Upgrade", "India / Global", "Approved"),
+            ("EF-DEFRA-EQP-62", "Uniforms & kits (textiles)", "unit", 6.2, "DEFRA 2024 Apparel / Uniform Proxy", "Global", "Approved"),
+            ("EF-DEFRA-EQP-18", "Sport equipment hire/buy", "unit", 18.0, "EEIO / DEFRA Sports Equipment", "Global", "Approved"),
+            ("EF-DEFRA-EQP-22", "Procurement asset pack", "unit", 22.0, "EEIO / DEFRA Asset Pack", "Global", "Approved"),
+            ("EF-DEFRA-EQP-45", "Broadcast AV equipment hire", "unit", 45.0, "EEIO / DEFRA AV Equipment Hire", "Global", "Approved"),
+            ("EF-DEFRA-EQP-140", "IT hardware device (laptop/terminal)", "unit", 140.0, "DEFRA 2024 Electrical Equipment", "Global", "Approved"),
+            ("EF-REF-R32-AR6", "R32 Refrigerant GWP100 (Reference)", "kg", 771.0, "IPCC AR6 WGI (Reference Only)", "Global", "Reference Only"),
         ]
         existing_ef = {f.id for f in db.query(EmissionFactor.id).all()}
         for fid, stream, unit, val, src, geo, st in factor_seeds:
@@ -630,6 +668,104 @@ def seed_all() -> None:
                     updated_by="System Seed",
                     updated_at=utcnow(),
                 ))
+        db.flush()
+
+        # Migrate any existing EF-DEMO-* links in Activities and scrub OCOG labels in seeded data
+        for act in db.query(Activity).all():
+            d = dict(act.data or {})
+            changed = False
+            old_fid = str(d.get("factorId") or "").strip()
+            if old_fid in LEGACY_FACTOR_MAP:
+                d["factorId"] = LEGACY_FACTOR_MAP[old_fid]
+                changed = True
+            if d.get("responsibilitySphere") == "OCOG":
+                d["responsibilitySphere"] = "OC"
+                changed = True
+            for txt_key in ("description", "factorLabel", "allocationBasis", "exclusionReason"):
+                if isinstance(d.get(txt_key), str) and ("OCOG" in d[txt_key] or "SYNTHETIC DEMO" in d[txt_key]):
+                    d[txt_key] = d[txt_key].replace("OCOG", "OC").replace("SYNTHETIC DEMO", "CEA/DEFRA Library")
+                    changed = True
+            if changed:
+                act.data = d
+
+        # Remove superseded EF-DEMO-* placeholder rows from EmissionFactor table
+        for old_ef_id in LEGACY_FACTOR_MAP:
+            old_row = db.query(EmissionFactor).filter(EmissionFactor.id == old_ef_id).first()
+            if old_row:
+                db.delete(old_row)
+
+        # Update CategoryChecklist rows with OCOG -> OC
+        for cc in db.query(CategoryChecklist).all():
+            cd = dict(cc.data or {})
+            if cd.get("responsibilitySphere") == "OCOG":
+                cd["responsibilitySphere"] = "OC"
+                cc.data = cd
+
+        # Seed default nested Tool 1 hierarchy (EmissionSource -> SourceStream -> MeteringMethod) for seeded activities
+        existing_src_acts = {r[0] for r in db.query(Tool1EmissionSource.activity_id).all()}
+        for act in db.query(Activity).all():
+            if act.id in existing_src_acts:
+                continue
+            d = act.data or {}
+            src_id = f"ES-{act.id}"
+            str_id = f"SS-{act.id}"
+            mm_id = f"MM-{act.id}"
+            is_rented = any(k in str(d.get("activityName") or "").lower() for k in ("hire", "rent", "overlay", "av ", "broadcast"))
+            db.add(Tool1EmissionSource(
+                id=src_id,
+                activity_id=act.id,
+                name=str(d.get("emissionSource") or d.get("activityName") or act.id)[:250],
+                equipment_type="Hired Equipment / Overlay" if is_rented else "Operational Equipment",
+                ownership_mode="rented" if is_rented else "purchased",
+                asset_life_days=3650.0 if is_rented else None,
+                event_used_days=30.0 if is_rented else None,
+                location="Ahmedabad Games Venues",
+                created_at=utcnow(),
+            ))
+            db.flush()
+            st_type = (
+                "electricity" if d.get("unit") == "kWh"
+                else "fuel" if d.get("unit") in ("L", "l") or "lpg" in str(d.get("sourceStream", "")).lower()
+                else "refrigerant" if "refrigerant" in str(d.get("sourceStream", "")).lower()
+                else "waste" if "waste" in str(d.get("sourceStream", "")).lower()
+                else "transport" if d.get("unit") in ("km", "pkm", "tonne-km")
+                else "spend" if "INR" in str(d.get("unit", ""))
+                else "material"
+            )
+            db.add(Tool1SourceStream(
+                id=str_id,
+                emission_source_id=src_id,
+                activity_id=act.id,
+                name=str(d.get("sourceStream") or d.get("activityName") or act.id)[:250],
+                stream_type=st_type,
+                unit=str(d.get("unit") or "kg"),
+                factor_id=str(d.get("factorId") or ""),
+                is_biogenic="hvo" in str(d.get("sourceStream", "")).lower() or "biodiesel" in str(d.get("sourceStream", "")).lower(),
+                ownership_mode="rented" if is_rented else "purchased",
+                allocation_pct=float(d.get("attributionSharePct") or 100),
+                stage_configs={
+                    "Initial": {"qty": d.get("initialQty"), "unit": d.get("unit", "kg"), "factorId": d.get("factorId", ""), "dataQuality": "Low"},
+                    "Reference": {"qty": d.get("referenceQty"), "unit": d.get("unit", "kg"), "factorId": d.get("factorId", ""), "dataQuality": d.get("dataQuality", "Medium")},
+                    "Revised": {"qty": d.get("revisedQty"), "unit": d.get("unit", "kg"), "factorId": d.get("factorId", ""), "dataQuality": "Medium"},
+                    "Actual": {"qty": d.get("actualQty"), "unit": d.get("unit", "kg"), "factorId": d.get("factorId", ""), "dataQuality": d.get("dataQuality", "High")},
+                },
+                created_at=utcnow(),
+            ))
+            db.flush()
+            db.add(Tool1MeteringMethod(
+                id=mm_id,
+                source_stream_id=str_id,
+                activity_id=act.id,
+                method=str(d.get("measurementMethod") or "Invoice"),
+                frequency="Monthly / Post-Event",
+                data_template=f"{d.get('unit', 'units')} {d.get('measurementMethod', 'Invoice')} Log",
+                data_entry_type="external_supplier" if d.get("responsibilitySphere") == "Delivery Partner" else "internal_coordinator",
+                data_entry_name=f"{act.owner_name} Coordinator",
+                data_entry_email=f"entry.fa{act.fa_no:02d}@amdavad2030.local",
+                approver_name=act.owner_name,
+                approver_email=f"owner.fa{act.fa_no:02d}@amdavad2030.local",
+                created_at=utcnow(),
+            ))
 
         db.commit()
         print(

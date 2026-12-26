@@ -27,11 +27,27 @@ export function canWriteFa(user: DemoUser, faNo?: number): boolean {
   return user.assignedFaNos.includes(faNo);
 }
 
+export function canFaApprove(user: DemoUser, faNo?: number): boolean {
+  if (user.role === "admin") return true;
+  if (user.role === "fa_owner" || user.role === "fa_office" || user.role === "fa_catering" || user.role === "fa_accommodation") {
+    if (faNo === undefined) return true;
+    return user.assignedFaNos.includes(faNo);
+  }
+  return false;
+}
+
+export function canTechReview(user: DemoUser): boolean {
+  return user.role === "admin" || user.role === "tech_reviewer" || user.role === "reviewer";
+}
+
 export function allowedNavKeys(user: DemoUser): ToolKey[] {
   if (user.role === "admin") {
     return ["overview", "tool1", "tool2", "tool3", "tool4", "tool5"];
   }
-  if (user.role === "reviewer") {
+  if (user.role === "data_entry") {
+    return ["tool2"];
+  }
+  if (user.role === "reviewer" || user.role === "tech_reviewer") {
     return ["overview", "tool1", "tool2", "tool5"];
   }
   if (user.role === "leadership") {

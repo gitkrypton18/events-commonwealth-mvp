@@ -31,6 +31,15 @@ export default function Tool3Reductions({
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dashSummary, setDashSummary] = useState<DashboardSummary | null>(null);
+  const [liveBaseline, setLiveBaseline] = useState<{
+    venueReuseKg: number;
+    fleetKg: number;
+    electricityKg: number;
+    spectatorTransitKg: number;
+    cateringKg: number;
+    overlayKg: number;
+    totalRefKg: number;
+  } | null>(null);
   const [selectedHotspotId, setSelectedHotspotId] = useState<string>("");
   const [hotspotCutPct, setHotspotCutPct] = useState<number>(20);
   const [applyingIntervention, setApplyingIntervention] = useState(false);
@@ -67,10 +76,16 @@ export default function Tool3Reductions({
         }
       })
       .catch(() => {});
+    api
+      .getTool3LiveBaseline()
+      .then((lb) => {
+        if (!cancelled) setLiveBaseline(lb);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, state.activities]);
 
   const handleSaveConfig = async () => {
     setSaveErr(null);
@@ -101,19 +116,49 @@ export default function Tool3Reductions({
   const [newPct, setNewPct] = useState(15);
   const [newIsoType, setNewIsoType] = useState<ReductionScenario["isoType"]>("Low-carbon substitution");
 
+  // Item 9: Wire ALL What-If sliders directly to LIVE SQLite Tool 2 Reference totals!
   const sim = useMemo(() => {
-    const venueSaved = baselineGamesT * 0.08 * (venueReusePct / 100);
-    const fleetSaved = baselineGamesT * 0.12 * 0.55 * (ebusFleetPct / 100);
-    const reSaved = baselineGamesT * 0.03 * (reGridPct / 100);
-    const transitSaved = baselineGamesT * 0.45 * 0.35 * (transitPct / 100);
-    const foodSaved = baselineGamesT * 0.07 * 0.4 * (plantForwardPct / 100);
-    const overlaySaved = baselineGamesT * 0.03 * 0.7 * (hiredOverlayPct / 100);
+    const lb = liveBaseline;
+    const usingLive = Boolean(lb && lb.totalRefKg > 0);
+    const venueBaseT = usingLive ? (lb!.venueReuseKg || lb!.totalRefKg * 0.25) / 1000 : baselineGamesT * 0.08;
+    const fleetBaseT = usingLive ? (lb!.fleetKg || lb!.totalRefKg * 0.12) / 1000 : baselineGamesT * 0.12;
+    const reBaseT = usingLive ? lb!.electricityKg / 1000 : baselineGamesT * 0.03;
+    const transitBaseT = usingLive ? (lb!.spectatorTransitKg || lb!.totalRefKg * 0.2) / 1000 : baselineGamesT * 0.45;
+    const foodBaseT = usingLive ? lb!.cateringKg / 1000 : baselineGamesT * 0.07;
+    const overlayBaseT = usingLive ? (lb!.overlayKg || lb!.totalRefKg * 0.05) / 1000 : baselineGamesT * 0.03;
+    const activeBaselineT = usingLive ? lb!.totalRefKg / 1000 : baselineGamesT;
+
+    const venueSaved = venueBaseT * 0.5 * (venueReusePct / 100);
+    const fleetSaved = fleetBaseT * 0.55 * (ebusFleetPct / 100);
+    const reSaved = reBaseT * (reGridPct / 100);
+    const transitSaved = transitBaseT * 0.35 * (transitPct / 100);
+    const foodSaved = foodBaseT * 0.4 * (plantForwardPct / 100);
+    const overlaySaved = overlayBaseT * 0.7 * (hiredOverlayPct / 100);
     const totalSaved = venueSaved + fleetSaved + reSaved + transitSaved + foodSaved + overlaySaved;
-    const residual = Math.max(0, baselineGamesT - totalSaved);
+    const residual = Math.max(0, activeBaselineT - totalSaved);
     const savedCr = (totalSaved * creditPriceInr) / 1e7;
     const residualCr = (residual * creditPriceInr) / 1e7;
-    return { venueSaved, fleetSaved, reSaved, transitSaved, foodSaved, overlaySaved, totalSaved, residual, savedCr, residualCr };
-  }, [baselineGamesT, creditPriceInr, venueReusePct, ebusFleetPct, reGridPct, transitPct, plantForwardPct, hiredOverlayPct]);
+    return {
+      usingLive,
+      activeBaselineT,
+      venueBaseT,
+      fleetBaseT,
+      reBaseT,
+      transitBaseT,
+      foodBaseT,
+      overlayBaseT,
+      venueSaved,
+      fleetSaved,
+      reSaved,
+      transitSaved,
+      foodSaved,
+      overlaySaved,
+      totalSaved,
+      residual,
+      savedCr,
+      residualCr,
+    };
+  }, [liveBaseline, baselineGamesT, creditPriceInr, venueReusePct, ebusFleetPct, reGridPct, transitPct, plantForwardPct, hiredOverlayPct]);
 
   const approvedActionsCount = state.scenarios.filter((s) => s.status === "Approved" || s.status === "In Progress").length;
 
@@ -150,14 +195,18 @@ export default function Tool3Reductions({
         </div>
         <div className="grid grid-cols-2 gap-2 shrink-0">
           <div className="bg-white/10 rounded-xl px-3.5 py-2 border border-white/15">
-            <div className="text-[10px] text-[#D9F0DC]">Modeled Avoided</div>
-            <div className="font-heading text-xl font-bold">{Math.round(sim.totalSaved).toLocaleString("en-IN")} t</div>
-            <div className="text-[10px] text-emerald-200">≈ ₹{sim.savedCr.toFixed(2)} Cr saved</div>
+            <div className="text-[10px] text-[#D9F0DC]">
+              {sim.usingLive ? "Live DB Avoided" : "Modeled Avoided"}
+            </div>
+            <div className="font-heading text-xl font-bold">{sim.totalSaved.toFixed(1)} t</div>
+            <div className="text-[10px] text-emerald-200">
+              From {sim.activeBaselineT.toFixed(1)} t Ref · ₹{sim.savedCr.toFixed(4)} Cr
+            </div>
           </div>
           <div className="bg-amber-400/20 rounded-xl px-3.5 py-2 border border-amber-300/30">
-            <div className="text-[10px] text-amber-100">Est. Residual</div>
-            <div className="font-heading text-xl font-bold text-amber-100">{Math.round(sim.residual).toLocaleString("en-IN")} t</div>
-            <div className="text-[10px] text-amber-200">≈ ₹{sim.residualCr.toFixed(2)} Cr credits</div>
+            <div className="text-[10px] text-amber-100">Projected Residual</div>
+            <div className="font-heading text-xl font-bold text-amber-100">{sim.residual.toFixed(1)} t</div>
+            <div className="text-[10px] text-amber-200">≈ ₹{sim.residualCr.toFixed(4)} Cr credits</div>
           </div>
         </div>
       </div>
@@ -247,7 +296,7 @@ export default function Tool3Reductions({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-heading text-base font-bold text-[#0F3D2E] flex items-center gap-2">
             <Sliders className="w-4 h-4 text-[#22A652]" />
-            What-If Abatement Levers (Working Planning Model — Illustrative)
+            Executive What-If Levers ({sim.usingLive ? "Live SQLite Tool 2 Reference" : "Offline Illustrative Baseline"})
           </h2>
           <div className="flex flex-wrap gap-3 text-xs">
             <label className="flex items-center gap-1.5">
@@ -285,12 +334,12 @@ export default function Tool3Reductions({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
           {[
-            { label: "Existing Venue Reuse %", val: venueReusePct, set: setVenueReusePct, saved: sim.venueSaved, ref: "Birmingham 95% · Glasgow 15,142 t avoided" },
-            { label: "E-Bus / EV Games Fleet %", val: ebusFleetPct, set: setEbusFleetPct, saved: sim.fleetSaved, ref: "Glasgow 66% EV/hybrid · AMC 3,000 e-buses proposed" },
-            { label: "Renewable Electricity %", val: reGridPct, set: setReGridPct, saved: sim.reSaved, ref: "CRCAP target 85% · Glasgow venues 100%" },
-            { label: "Ticket-Linked Public Transit %", val: transitPct, set: setTransitPct, saved: sim.transitSaved, ref: "Birmingham 54% · Glasgow 67% (target 80%)" },
-            { label: "Plant-Forward Catering %", val: plantForwardPct, set: setPlantForwardPct, saved: sim.foodSaved, ref: "Glasgow 46% meat-free · Menu carbon labels" },
-            { label: "Hired Temporary Overlay %", val: hiredOverlayPct, set: setHiredOverlayPct, saved: sim.overlaySaved, ref: "Glasgow 96% hired (exceeded 90% target)" },
+            { label: "Existing Venue Reuse %", val: venueReusePct, set: setVenueReusePct, saved: sim.venueSaved, ref: `Live base: ${sim.venueBaseT.toFixed(2)} tCO₂e (FA 39 / IOC 2.1–2.2)` },
+            { label: "E-Bus / EV Games Fleet %", val: ebusFleetPct, set: setEbusFleetPct, saved: sim.fleetSaved, ref: `Live base: ${sim.fleetBaseT.toFixed(2)} tCO₂e (FA 38 / IOC 1.15)` },
+            { label: "Renewable Electricity %", val: reGridPct, set: setReGridPct, saved: sim.reSaved, ref: `Live base: ${sim.reBaseT.toFixed(2)} tCO₂e (Scope 2 kWh)` },
+            { label: "Ticket-Linked Public Transit %", val: transitPct, set: setTransitPct, saved: sim.transitSaved, ref: `Live base: ${sim.transitBaseT.toFixed(2)} tCO₂e (IOC 3.2 / Commute)` },
+            { label: "Plant-Forward Catering %", val: plantForwardPct, set: setPlantForwardPct, saved: sim.foodSaved, ref: `Live base: ${sim.foodBaseT.toFixed(2)} tCO₂e (FA 08 / IOC 1.10)` },
+            { label: "Hired Temporary Overlay %", val: hiredOverlayPct, set: setHiredOverlayPct, saved: sim.overlaySaved, ref: `Live base: ${sim.overlayBaseT.toFixed(2)} tCO₂e (IOC 1.3 Hired)` },
           ].map((l) => (
             <div key={l.label} className="p-3.5 rounded-xl bg-[#F8FBF6] border border-[#DCE9E0] space-y-1.5">
               <div className="flex justify-between font-semibold text-[#102A2A]">
@@ -300,7 +349,7 @@ export default function Tool3Reductions({
               <input type="range" min={0} max={100} value={l.val} onChange={(e) => l.set(Number(e.target.value))} className="w-full accent-[#22A652]" />
               <div className="flex justify-between text-[10px]">
                 <span className="text-[#526B63]">{l.ref}</span>
-                <span className="font-bold text-[#22A652]">−{Math.round(l.saved).toLocaleString("en-IN")} t</span>
+                <span className="font-bold text-[#22A652]">−{l.saved.toFixed(2)} t</span>
               </div>
             </div>
           ))}

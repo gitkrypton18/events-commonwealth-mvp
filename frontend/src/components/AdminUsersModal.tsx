@@ -38,7 +38,7 @@ export default function AdminUsersModal({ onClose }: { onClose: () => void }) {
     setErr("");
     setMsg("");
     const faNos =
-      role === "fa_owner" || role === "partner_multi"
+      role === "fa_owner" || role === "partner_multi" || role === "data_entry"
         ? faInput
             .split(",")
             .map((s) => parseInt(s.trim(), 10))
@@ -129,14 +129,16 @@ export default function AdminUsersModal({ onClose }: { onClose: () => void }) {
             <input required type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password (min 8 chars)" className="rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-2" />
             <input value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Designation" className="rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-2" />
             <select value={role} onChange={(e) => setRole(e.target.value)} className="rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-2">
-              <option value="fa_owner">FA Data Owner</option>
+              <option value="fa_owner">FA Data Owner (Approver)</option>
+              <option value="data_entry">Data Entry / Supplier (Tool 2 Only)</option>
               <option value="partner_multi">Delivery Partner (Multi-FA)</option>
-              <option value="reviewer">Reviewer / Verifier</option>
+              <option value="tech_reviewer">Technical Reviewer (Optional Step)</option>
+              <option value="reviewer">External ISO 14064-3 Verifier</option>
               <option value="leadership">Leadership (Read-Only)</option>
               <option value="admin">Sustainability Admin</option>
             </select>
             <div className="flex gap-2">
-              {(role === "fa_owner" || role === "partner_multi") && (
+              {(role === "fa_owner" || role === "partner_multi" || role === "data_entry") && (
                 <input value={faInput} onChange={(e) => setFaInput(e.target.value)} placeholder="FA # (e.g. 8,11,22)" className="flex-1 rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-2" />
               )}
               <button type="submit" className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-[#22A652] hover:bg-[#1E9448] text-white font-semibold whitespace-nowrap">

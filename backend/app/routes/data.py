@@ -15,14 +15,19 @@ from ..db import (
     get_db,
     utcnow,
 )
-from ..rules import validate_activity_rules
+from ..rules import is_spend_based, validate_activity_rules
 from ..security import (
     assert_admin,
+    assert_can_fa_approve,
     assert_can_review,
+    assert_can_tech_review,
+    assert_can_write_activity,
     assert_can_write_fa,
+    can_access_activity,
     can_read_fa,
     get_current_user,
 )
+from .register_engine import auto_map_activity
 
 router = APIRouter(prefix="/v1", tags=["data"])
 
@@ -60,7 +65,7 @@ def _act_out(a: Activity, evs: list[EvidenceFile]) -> dict:
 def get_state(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
-    acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
+    acts = [a for a in all_acts if can_access_activity(user, a.id, a.fa_no, a.data)]
     ev_rows = db.query(EvidenceFile).all()
     ev_map: dict[str, list[EvidenceFile]] = {}
     for e in ev_rows:
@@ -114,6 +119,23 @@ def create_activity(body: ActivityWrite, user: User = Depends(get_current_user),
     rec = dict(body.record)
     fa_no = int(rec.get("faNo") or 0)
     assert_can_write_fa(user, fa_no)
+    # Item 1: Automatically map plain-English operational activity to 29 IOC categories & Scope 1/2/3 in the background
+    if rec.get("autoMap") or not str(rec.get("iocCategoryId") or "").strip() or not str(rec.get("scope") or "").strip():
+        mapped = auto_map_activity(
+            str(rec.get("activityName") or ""),
+            str(rec.get("description") or ""),
+            fa_no,
+            f"{rec.get('emissionSource', '')} {rec.get('sourceStream', '')}",
+        )
+        rec.setdefault("iocCategoryId", mapped["iocCategoryId"])
+        if not str(rec.get("iocCategoryId") or "").strip():
+            rec["iocCategoryId"] = mapped["iocCategoryId"]
+        rec["iocCategoryName"] = mapped["iocCategoryName"]
+        if rec.get("autoMap") or not str(rec.get("scope") or "").strip():
+            rec["scope"] = mapped["scope"]
+        rec.setdefault("ghgCategoryCode", mapped["ghgCategoryCode"])
+        if not str(rec.get("ghgCategoryCode") or "").strip():
+            rec["ghgCategoryCode"] = mapped["ghgCategoryCode"]
     validate_activity_rules(rec, evidence_count=0)
 
     act_id = str(rec.get("id") or "").strip()
@@ -184,7 +206,13 @@ def update_activity(
     act = db.query(Activity).filter(Activity.id == activity_id).first()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found.")
-    assert_can_write_fa(user, act.fa_no)
+    assert_can_write_activity(user, act.id, act.fa_no, act.data)
+    # Item 5: Record is LOCKED once FA Owner approves or External Verifier verifies!
+    if act.status in ("fa_approved", "verified"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Record '{act.id}' is locked ({act.status}). Request Admin unlock before editing.",
+        )
     if body.expectedVersion is not None and body.expectedVersion != act.version:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -194,7 +222,10 @@ def update_activity(
     rec = dict(body.record)
     # P0-A: Check BOTH current FA and target FA so owners cannot reassign into unauthorized FAs
     target_fa = int(rec.get("faNo") or act.fa_no)
-    assert_can_write_fa(user, target_fa)
+    if user.role != "data_entry":
+        assert_can_write_fa(user, target_fa)
+    elif target_fa != act.fa_no:
+        raise HTTPException(status_code=403, detail="Data Entry users cannot reassign activities across FAs.")
     # P0-C: Reject negative quantities
     for qf in ("referenceQty", "actualQty"):
         qv = rec.get(qf)
@@ -239,7 +270,7 @@ def update_activity(
     )
     act.boundary_decision = new_bd
     act.owner_name = str(rec.get("ownerName") or act.owner_name).strip()
-    if act.status in ("approved", "submitted") and material_changed:
+    if act.status in ("approved", "submitted", "tech_reviewed") and material_changed:
         act.status = "draft"
         rec["status"] = "draft"
         rec["reviewNote"] = "Record modified after submission/approval — re-submission required (ISO 14064-3)."
@@ -297,33 +328,104 @@ def change_status(
     act = db.query(Activity).filter(Activity.id == activity_id).first()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found.")
-    if body.status not in ("draft", "submitted", "approved", "returned"):
-        raise HTTPException(status_code=422, detail="Invalid status.")
-    if body.status in ("approved", "returned"):
+    valid_st = ("draft", "submitted", "tech_reviewed", "fa_approved", "approved", "verified", "returned")
+    if body.status not in valid_st:
+        raise HTTPException(status_code=422, detail=f"Invalid status '{body.status}'.")
+
+    data = dict(act.data or {})
+    de_email = str(data.get("dataEntryEmail") or "").strip().lower()
+    sub_email = str(data.get("submittedByEmail") or "").strip().lower()
+
+    def _check_evidence_gate() -> None:
+        if data.get("isSharedReference"):
+            return
+        evs = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).all()
+        valid_ev = [
+            e for e in evs
+            if bool(e.storage_key) or len((e.reference_no or "").strip()) >= 3
+        ]
+        if len(valid_ev) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="ISO 14064-3 Gate: attach a binary proof file or a valid external reference number (>=3 chars) before approving.",
+            )
+
+    def _check_spend_actual_gate() -> None:
+        # Item 6: Block spend-only estimates in Actual stage without explicit exception override!
+        sc_actual = ((data.get("stageConfigs") or {}).get("Actual") or {})
+        act_unit = sc_actual.get("unit") or data.get("unit")
+        act_fid = sc_actual.get("factorId") or data.get("factorId")
+        has_actual = (sc_actual.get("qty") is not None) or (data.get("actualQty") is not None)
+        if has_actual and is_spend_based(act_unit, act_fid):
+            override = bool(sc_actual.get("spendOverride") or data.get("spendActualOverride"))
+            reason = str(sc_actual.get("spendOverrideReason") or data.get("spendActualOverrideReason") or "").strip()
+            if not override or len(reason) < 10:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="IOC Stage Rule: Spend-only estimates are blocked from acceptance in the Actual stage without an exception override and justification (>=10 chars).",
+                )
+
+    if body.status == "submitted":
+        assert_can_write_activity(user, act.id, act.fa_no, data)
+        if act.status in ("fa_approved", "verified"):
+            raise HTTPException(status_code=409, detail="Record is locked after FA approval.")
+        data["submittedByEmail"] = user.email.lower()
+        data["submittedByName"] = user.name
+    elif body.status == "tech_reviewed":
+        assert_can_tech_review(user)
+        if act.status != "submitted":
+            raise HTTPException(status_code=409, detail=f"Technical review requires 'submitted' status (got '{act.status}').")
+        data["techReviewedBy"] = user.name
+        data["techReviewedAt"] = utcnow().strftime("%Y-%m-%d %H:%M UTC")
+    elif body.status == "fa_approved":
+        assert_can_fa_approve(user, act.fa_no)
+        if act.status not in ("submitted", "tech_reviewed"):
+            raise HTTPException(status_code=409, detail=f"FA Owner approval requires 'submitted' or 'tech_reviewed' status (got '{act.status}').")
+        # Item 4: Strict separation of duties — Data Entry user / submitter CANNOT approve their own entry!
+        if (de_email and user.email.lower() == de_email) or (sub_email and user.email.lower() == sub_email and user.role != "admin"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Separation of Duties Violation: You cannot approve data that you entered or submitted.",
+            )
+        _check_evidence_gate()
+        _check_spend_actual_gate()
+        data["faApprovedBy"] = user.name
+        data["faApprovedEmail"] = user.email.lower()
+        data["faApprovedAt"] = utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        data["isLocked"] = True
+    elif body.status == "verified":
         assert_can_review(user)
-        # Round-3 audit fix: Enforce formal submission gate before approval
-        if body.status == "approved" and act.status != "submitted":
+        # Item 5: External ISO 14064-3 Verifier ONLY verifies FA-approved locked records!
+        if act.status not in ("fa_approved", "approved"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="External ISO 14064-3 verification requires prior Functional Area Owner approval ('fa_approved').",
+            )
+        _check_evidence_gate()
+        _check_spend_actual_gate()
+        data["verifiedBy"] = user.name
+        data["verifiedAt"] = utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        data["isLocked"] = True
+    elif body.status == "approved":
+        # Legacy compatibility path for existing automated tests
+        assert_can_review(user)
+        if act.status not in ("submitted", "tech_reviewed", "fa_approved"):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Cannot approve directly from '{act.status}' — activity must be 'submitted' first.",
             )
-        # Round-6 / Defect 04 (P0): Require substantive evidence (binary file OR reference_no >= 3 chars)!
-        if body.status == "approved" and not (act.data or {}).get("isSharedReference"):
-            evs = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).all()
-            valid_ev = [
-                e for e in evs
-                if bool(e.storage_key) or len((e.reference_no or "").strip()) >= 3
-            ]
-            if len(valid_ev) == 0:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="ISO 14064-3 Gate: attach a binary proof file or a valid external reference number (>=3 chars) before approving.",
-                )
+        _check_evidence_gate()
+        _check_spend_actual_gate()
+    elif body.status == "returned":
+        if user.role not in ("admin", "reviewer", "tech_reviewer") and not (user.role == "fa_owner" and act.fa_no in (user.assigned_fa_nos or [])):
+            raise HTTPException(status_code=403, detail="Only FA Owner, Technical Reviewer, Verifier, or Admin can return records.")
+        data["isLocked"] = False
     else:
-        assert_can_write_fa(user, act.fa_no)
+        assert_can_write_activity(user, act.id, act.fa_no, data)
+        if act.status in ("fa_approved", "verified") and user.role != "admin":
+            raise HTTPException(status_code=409, detail="Record is locked after FA approval. Admin must unlock first.")
 
     act.status = body.status
-    data = dict(act.data or {})
     data["status"] = body.status
     data["reviewNote"] = body.reviewNote
     act.data = data
@@ -337,6 +439,47 @@ def change_status(
         action=f"STATUS_{body.status.upper()}",
         target=act.id,
         detail=body.reviewNote or f"Marked {body.status}",
+    ))
+    db.commit()
+    evs = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).all()
+    return _act_out(act, evs)
+
+
+class UnlockRequest(BaseModel):
+    reason: str
+
+
+@router.post("/activities/{activity_id}/unlock")
+def unlock_activity(
+    activity_id: str,
+    body: UnlockRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Admin-only explicit unlock for records locked by FA Owner approval or external verification."""
+    assert_admin(user)
+    if len(body.reason.strip()) < 10:
+        raise HTTPException(status_code=422, detail="Provide an unlock justification (>=10 chars).")
+    act = db.query(Activity).filter(Activity.id == activity_id).first()
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found.")
+    data = dict(act.data or {})
+    prev_status = act.status
+    act.status = "draft"
+    data["status"] = "draft"
+    data["isLocked"] = False
+    data["reviewNote"] = f"Unlocked from '{prev_status}' by {user.name}: {body.reason.strip()}"
+    act.data = data
+    act.version += 1
+    act.updated_by = user.name
+    act.updated_at = utcnow()
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=act.fa_no,
+        action="RECORD_UNLOCKED",
+        target=act.id,
+        detail=f"{prev_status} -> draft: {body.reason.strip()}",
     ))
     db.commit()
     evs = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).all()

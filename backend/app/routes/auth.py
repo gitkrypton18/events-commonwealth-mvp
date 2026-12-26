@@ -82,10 +82,12 @@ def directory(db: Session = Depends(get_db)):
 # ==================== ADMIN USER MANAGEMENT ====================
 ROLE_LABELS = {
     "admin": "Sustainability Admin",
-    "reviewer": "Reviewer / Verifier",
+    "reviewer": "External ISO 14064-3 Verifier",
+    "tech_reviewer": "Technical Reviewer",
     "leadership": "Leadership",
     "fa_owner": "FA Data Owner",
     "partner_multi": "Delivery Partner",
+    "data_entry": "Data Entry (Scoped Tool 2)",
 }
 
 

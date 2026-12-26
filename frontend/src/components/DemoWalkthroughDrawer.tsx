@@ -12,52 +12,45 @@ const STEPS: Array<{
 }> = [
   {
     num: 1,
-    title: "Event setup",
+    title: "Plan an Activity",
     time: "1 min",
     target: "tool1",
-    detail: "Show 40 FA master register, 20 mapped workspaces, and separate 29 IOC carbon categories.",
+    detail: "Add a plain-English activity (no carbon codes needed). Answer the 2 Yes/No screening questions right inside the card.",
   },
   {
     num: 2,
-    title: "Multi-login isolation",
+    title: "Assign Bill Entry & Auto-Login",
     time: "1 min",
     target: "tool1",
-    detail: "Switch Admin → Office Admin → Catering. Show strictly distinct records and shared commute template.",
+    detail: "Add your equipment, fuel/power stream, and enter a coordinator or vendor email. Copy the auto-generated scoped password.",
   },
   {
     num: 3,
-    title: "Activity plan & boundaries",
-    time: "1.5 min",
-    target: "tool1",
-    detail: "Office: full DG, partial 40% shared meter, excluded tenant. Catering: 5 separate streams (465.0 kg).",
+    title: "Enter Bill & Upload Proof",
+    time: "1 min",
+    target: "tool2",
+    detail: "Sign in as the vendor (or use Quick Data Entry): enter reading, attach the bill PDF/photo, and click Submit.",
   },
   {
     num: 4,
-    title: "Initial & reference plan",
-    time: "1 min",
-    target: "tool2",
-    detail: "Inspect synthetic factors, Scope 1/2/3 rollup, DQ vs Glasgow 2026, and freeze Reference baseline.",
+    title: "Department Head Locks Approval",
+    time: "30 sec",
+    target: "tool1",
+    detail: "The FA Owner reviews the bill and clicks 'FA Approve & Lock'. Self-approval is blocked and approved records lock against edits.",
   },
   {
     num: 5,
-    title: "Reduction & onboarding",
+    title: "Model Cuts & Buy Smart",
     time: "1 min",
     target: "tool3",
-    detail: "Walk 3-way 4.650 t / 4.235 t / 4.335 t comparison, abatement levers, and ISO 20400 bid code gate (Tool 4).",
+    detail: "Move the sliders in Cut Emissions to see live projected savings, and check Suppliers for sustainable tender scoring.",
   },
   {
     num: 6,
-    title: "Actuals & evidence",
-    time: "1.5 min",
-    target: "tool4",
-    detail: "Enter fuel log, meter reading or survey actual; submit evidence and review in Tool 5 inbox.",
-  },
-  {
-    num: 7,
-    title: "Command centre & audit",
+    title: "External Verification & PDF Report",
     time: "1 min",
     target: "tool5",
-    detail: "Compare Reference / Revised / Actual, inspect segregated Offset Registry (422 Green Credit guard), export SHA-256 draft.",
+    detail: "External verifiers only see locked, approved records (never drafts). Click Verify, then download your SHA-256 PDF or CSV report.",
   },
 ];
 
@@ -81,17 +74,17 @@ export default function DemoWalkthroughDrawer({
             <Compass className="w-4 h-4 text-[#22A652]" />
             <div>
               <h2 className="font-heading text-sm font-bold text-[#0F3D2E]">
-                AMC Demo Walkthrough (7–10 min)
+                Quick Operating Guide (6 Steps)
               </h2>
               <p className="text-[10px] text-[#526B63]">
-                Prototype Architecture Proposal p. 16 · {done.length}/7 steps completed
+                Plain-English flow from first activity to verified PDF · {done.length}/6 checked
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-white text-[#526B63] hover:text-[#0F3D2E]"
-            aria-label="Close walkthrough"
+            aria-label="Close guide"
           >
             <X className="w-4 h-4" />
           </button>
@@ -145,7 +138,7 @@ export default function DemoWalkthroughDrawer({
         </div>
 
         <div className="p-3 border-t border-[#DCE9E0] bg-[#F8FBF6] text-[10px] text-[#526B63]">
-          <strong>Synthetic Demo Notice:</strong> Never imply a live Games inventory or public carbon-neutrality certificate during the walkthrough.
+          <strong>Tip:</strong> Switch to <strong>Advanced / Full</strong> in the bottom-left sidebar anytime to view the 553-row Excel register, GHG codes, CSV dry-run, and Chapter 9 accounting options.
         </div>
       </div>
     </div>

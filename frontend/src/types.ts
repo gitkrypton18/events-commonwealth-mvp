@@ -10,7 +10,14 @@ export type BoundaryDecision = "full" | "partial" | "excluded" | "unresolved";
 
 export type ScopeType = "Scope 1" | "Scope 2" | "Scope 3";
 
-export type ApprovalStatus = "draft" | "submitted" | "approved" | "returned";
+export type ApprovalStatus =
+  | "draft"
+  | "submitted"
+  | "tech_reviewed"
+  | "fa_approved"
+  | "approved"
+  | "verified"
+  | "returned";
 
 export type ToolKey =
   | "overview"
@@ -31,10 +38,13 @@ export type Tool1Tab =
 
 export type UserRole =
   | "admin"
+  | "fa_owner"
   | "fa_office"
   | "fa_catering"
   | "fa_accommodation"
   | "partner_multi"
+  | "data_entry"
+  | "tech_reviewer"
   | "reviewer"
   | "leadership";
 
@@ -45,6 +55,7 @@ export interface DemoUser {
   role: UserRole;
   roleLabel: string;
   assignedFaNos: number[]; // empty = all FAs (admin/reviewer/leadership)
+  assignedStreamIds?: string[];
   email: string;
   initials: string;
 }
@@ -120,10 +131,96 @@ export interface MaterialityScore {
   stakeholderInterest: number; // 1-5
 }
 
+export interface StageConfig {
+  qty?: number | null;
+  unit?: string;
+  factorId?: string;
+  dataQuality?: "High" | "Medium" | "Low";
+  spendOverride?: boolean;
+  spendOverrideReason?: string;
+  fxRateToInr?: number;
+  cpiBaseIndex?: number;
+  cpiCurrentIndex?: number;
+  currency?: string;
+}
+
+export interface ScreeningGates {
+  inGamesScope: boolean | null;
+  generatesEmissions: boolean | null;
+  isNonEmitting?: boolean;
+  nonEmittingJustification?: string;
+}
+
+export interface Chapter9Meta {
+  isLargeHydro?: boolean;
+  reCertType?: "" | "I-REC" | "REC" | "PPA";
+  reCertRef?: string;
+  ownershipMode?: "purchased" | "rented";
+  assetLifeDays?: number | null;
+  eventUsedDays?: number | null;
+  eventUses?: number | null;
+  totalUses?: number | null;
+  isBiogenic?: boolean;
+  isVik?: boolean;
+  vikActualCostInr?: number | null;
+  currency?: string;
+  fxRateToInr?: number;
+  cpiBaseIndex?: number;
+  cpiCurrentIndex?: number;
+}
+
+export interface Tool1MeteringRecord {
+  id: string;
+  sourceStreamId: string;
+  activityId: string;
+  method: string;
+  frequency: string;
+  meterId: string;
+  dataTemplate: string;
+  dataEntryType: "internal_coordinator" | "external_supplier";
+  dataEntryName: string;
+  dataEntryEmail: string;
+  dataEntryUserId: string;
+  approverName: string;
+  approverEmail: string;
+}
+
+export interface Tool1StreamRecord {
+  id: string;
+  emissionSourceId: string;
+  activityId: string;
+  name: string;
+  streamType: string;
+  unit: string;
+  factorId: string;
+  isBiogenic: boolean;
+  isLargeHydro: boolean;
+  reCertType: string;
+  reCertRef: string;
+  ownershipMode: string;
+  allocationPct: number;
+  stageConfigs: Record<string, StageConfig>;
+  meteringMethods: Tool1MeteringRecord[];
+}
+
+export interface Tool1SourceRecord {
+  id: string;
+  activityId: string;
+  name: string;
+  equipmentType: string;
+  ownershipMode: "purchased" | "rented";
+  assetLifeDays?: number | null;
+  eventUsedDays?: number | null;
+  eventUses?: number | null;
+  totalUses?: number | null;
+  location: string;
+  sourceStreams: Tool1StreamRecord[];
+}
+
 export interface CategoryChecklistItem {
   iocCategoryId: string;
   status: "Not Started" | "In Scoping" | "Mapped" | "Approved" | "Excluded";
-  responsibilitySphere: "OCOG" | "Shared" | "Delivery Partner" | "Not Owned";
+  responsibilitySphere: "OC" | "OCOG" | "Shared" | "Delivery Partner" | "Not Owned";
   assignedFaOwner: string;
   allocationRule: string;
   updatedAt: string;
@@ -163,7 +260,7 @@ export interface ActivityRecord {
   iocCategoryId: string;
   ghgCategoryCode: string;
   scope: ScopeType;
-  responsibilitySphere: "OCOG" | "Shared" | "Delivery Partner" | "Not Owned";
+  responsibilitySphere: "OC" | "OCOG" | "Shared" | "Delivery Partner" | "Not Owned";
   inclusionState: InclusionState;
   boundaryDecision: BoundaryDecision;
   attributionSharePct: number; // 0-100
@@ -173,8 +270,11 @@ export interface ActivityRecord {
   sourceStream: string;
   measurementMethod: "Meter" | "Invoice" | "Survey" | "Log" | "Weighbridge" | "CSV" | "Manual" | "PO";
   unit: string;
+  initialQty?: number | null;
   referenceQty: number;
+  revisedQty?: number | null;
   actualQty: number | null;
+  factorId?: string;
   demoFactorKgPerUnit: number;
   factorLabel: string;
   dataQuality: "High" | "Medium" | "Low";
@@ -190,6 +290,19 @@ export interface ActivityRecord {
   bookedUnderFaNo?: number | null;
   bookedUnderFaName?: string;
   sourceExcelId?: string;
+  autoMap?: boolean;
+  isDraftSuggestion?: boolean;
+  suggestionStatus?: string;
+  screening?: ScreeningGates;
+  wizardAnswers?: WizardAnswers;
+  stageConfigs?: Record<string, StageConfig>;
+  ch9?: Chapter9Meta;
+  isLocked?: boolean;
+  dataEntryEmail?: string;
+  approverEmail?: string;
+  faApprovedBy?: string;
+  verifiedBy?: string;
+  techReviewedBy?: string;
 }
 
 export interface ReductionScenario {

@@ -3,7 +3,14 @@ from fastapi import HTTPException, status
 
 VALID_SCOPES = ("Scope 1", "Scope 2", "Scope 3")
 VALID_BOUNDARIES = ("full", "partial", "excluded", "unresolved")
-VALID_STATUSES = ("draft", "submitted", "approved", "returned")
+VALID_STATUSES = ("draft", "submitted", "tech_reviewed", "fa_approved", "approved", "verified", "returned")
+SPEND_UNITS = {"inr", "inr-l", "inr-cr", "usd", "gbp", "eur", "spend"}
+
+
+def is_spend_based(unit: str | None, factor_id: str | None) -> bool:
+    u = str(unit or "").strip().lower()
+    fid = str(factor_id or "").strip().upper()
+    return u in SPEND_UNITS or "SPEND" in fid or fid.startswith("EF-EEIO-")
 
 
 def _check_finite_nonneg(val, field: str) -> None:
@@ -81,9 +88,47 @@ def validate_activity_rules(payload: dict, evidence_count: int) -> None:
                 detail="ISO 14064-1 Significance Gate: excluding a high-impact source requires detailed rationale (>=30 chars).",
             )
 
+    # Item 2: Gate 1 Pre-Screening check (non-emitting requires one-line justification)
+    screening = payload.get("screening") or {}
+    if screening:
+        in_scope = screening.get("inGamesScope")
+        gen_em = screening.get("generatesEmissions")
+        if in_scope is False or gen_em is False:
+            just = str(screening.get("nonEmittingJustification") or payload.get("exclusionReason") or "").strip()
+            if not just:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Gate 1 Rule: A one-line justification is required when marking an activity Non-Emitting / Out of Scope.",
+                )
+
+    # Item 4: Strict separation of duties between Data Entry and Approver
+    de_email = str(payload.get("dataEntryEmail") or "").strip().lower()
+    ap_email = str(payload.get("approverEmail") or "").strip().lower()
+    if de_email and ap_email and de_email == ap_email:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Governance Rule: The Data Entry Responsible user cannot be the Approver (strict separation of duties).",
+        )
+
+    # Item 7 (Ch. 9 Sec 9.1): Block large-scale existing hydropower from being claimed as green power
+    if payload.get("isLargeHydro") and str(payload.get("scope2Claim") or "").lower() == "market":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="IOC Chapter 9.1 Rule: Large-scale existing hydropower cannot be claimed as market-based green power.",
+        )
+
+    # Item 7 (Ch. 9 Sec 9.4): VIK actual-cost check on spend-based rows
+    ch9 = payload.get("ch9") or {}
+    if ch9.get("isVik") and (ch9.get("vikActualCostInr") is None or float(ch9.get("vikActualCostInr") or 0) <= 0):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="IOC Chapter 9.4 Rule: Value-in-Kind (VIK) entries require a positive actual-cost estimate (vikActualCostInr).",
+        )
+
     if bd in ("excluded", "partial") and not payload.get("isSharedReference"):
         inline_ev = payload.get("evidence") or []
-        if evidence_count + len(inline_ev) == 0:
+        is_non_emitting = bool(screening.get("isNonEmitting")) or (screening.get("inGamesScope") is False) or (screening.get("generatesEmissions") is False)
+        if not is_non_emitting and evidence_count + len(inline_ev) == 0:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Evidence Locker Gate: attach at least 1 proof item before saving as Excluded or Partial.",

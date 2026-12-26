@@ -48,10 +48,13 @@ export function StatusBadge({ status }: { status: ApprovalStatus }) {
   const map: Record<ApprovalStatus, { label: string; cls: string }> = {
     draft: { label: "Draft", cls: "bg-slate-100 text-slate-700 border-slate-300" },
     submitted: { label: "Submitted", cls: "bg-sky-50 text-sky-800 border-sky-200" },
+    tech_reviewed: { label: "Tech Reviewed", cls: "bg-indigo-50 text-indigo-800 border-indigo-200" },
+    fa_approved: { label: "FA Approved · Locked", cls: "bg-[#0F3D2E] text-white border-[#0F3D2E]" },
     approved: { label: "Approved", cls: "bg-[#D9F0DC] text-[#0F3D2E] border-[#22A652]/40" },
+    verified: { label: "Externally Verified", cls: "bg-[#22A652] text-white border-[#22A652]" },
     returned: { label: "Returned", cls: "bg-rose-50 text-rose-700 border-rose-200" },
   };
-  const cfg = map[status];
+  const cfg = map[status] || map.draft;
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${cfg.cls}`}>
       {cfg.label}
