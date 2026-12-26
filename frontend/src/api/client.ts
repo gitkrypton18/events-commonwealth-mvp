@@ -48,6 +48,9 @@ export interface DashboardSummary {
   sourceMode?: "snapshot" | "live_working";
   runStage?: string;
   runPolicy?: string;
+  frozenRunPolicy?: string;
+  liveCoveragePct?: number;
+  liveCountableTotal?: number;
   engineVersion: string;
   referenceFrozen: boolean;
   frozenRunId: string | null;
@@ -322,6 +325,22 @@ export const api = {
     apiFetch<Tool3Config>("/v1/tool3/config", {
       method: "PUT",
       body: JSON.stringify(cfg),
+    }),
+  applyInterventionAtomic: (payload: {
+    activityId: string;
+    reductionPct: number;
+    dueDate?: string;
+    title?: string;
+    baselineRunId?: string | null;
+  }) =>
+    apiFetch<{
+      scenario: ReductionScenario;
+      activityId: string;
+      revisedQty: number;
+      revisedRun: { id: string; totalKg: number; stage: string };
+    }>("/v1/tool3/apply-intervention", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   listBids: () => apiFetch<{ bids: ProcurementBid[] }>("/v1/tool4/bids"),
   createBid: (bid: Omit<ProcurementBid, "id">) =>

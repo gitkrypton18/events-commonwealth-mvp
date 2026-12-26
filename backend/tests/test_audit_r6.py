@@ -82,8 +82,8 @@ def test_r6_evidence_gate_on_approve_and_approved_only_blocks_embedded():
         # Approve WITHOUT evidence -> 409 Conflict!
         assert client.post(f"/v1/activities/{aid}/status", json={"status": "approved"}, headers=admin).status_code == 409
 
-        # Attach evidence -> Approve succeeds
-        client.post(f"/v1/activities/{aid}/evidence", data={"label": "Proof", "ev_type": "Invoice"}, headers=catering)
+        # Attach substantive evidence (meaningful external reference) -> Approve succeeds
+        client.post(f"/v1/activities/{aid}/evidence", data={"label": "Proof", "ev_type": "Invoice", "reference_no": "INV-EMB-01"}, headers=catering)
         assert client.post(f"/v1/activities/{aid}/status", json={"status": "approved"}, headers=admin).status_code == 200
 
         # approved_only run MUST reject embedded (unregistered) factor as GAP!

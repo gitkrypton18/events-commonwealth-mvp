@@ -16,12 +16,13 @@ from ..db import (
     EventMeta,
     InventoryRun,
     ProcurementBid,
+    Scenario,
     User,
     get_db,
     utcnow,
 )
-from ..security import assert_admin, can_read_fa, get_current_user
-from .tool2 import resolve_activity_factor
+from ..security import assert_admin, assert_can_write_fa, can_read_fa, get_current_user
+from .tool2 import RunRequest, create_inventory_run, resolve_activity_factor
 
 router = APIRouter(prefix="/v1", tags=["tools345"])
 
@@ -73,6 +74,91 @@ def save_tool3_config(body: dict, user: User = Depends(get_current_user), db: Se
     out = dict(row.data)
     out["version"] = row.version
     return out
+
+
+class ApplyInterventionRequest(BaseModel):
+    activityId: str
+    reductionPct: float
+    dueDate: str = "2029-06-30"
+    title: str = ""
+    baselineRunId: str | None = None
+
+
+@router.post("/tool3/apply-intervention", status_code=status.HTTP_201_CREATED)
+def apply_intervention_atomic(
+    body: ApplyInterventionRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Defect 07 (P1): Atomically update activity revisedQty, persist ReductionScenario,
+    and run a Revised InventoryRun inside ONE SQLite transaction.
+    """
+    if body.reductionPct < 0 or body.reductionPct > 100:
+        raise HTTPException(status_code=422, detail="reductionPct must be between 0 and 100.")
+    act = db.query(Activity).filter(Activity.id == body.activityId).first()
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found.")
+    assert_can_write_fa(user, act.fa_no)
+
+    d = dict(act.data or {})
+    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+    fac, gap, fid = resolve_activity_factor(d, ef_map)
+    if fac is None:
+        raise HTTPException(status_code=422, detail=f"Cannot model intervention: {gap}")
+
+    ref_qty = float(d.get("referenceQty") or 0)
+    revised_qty = round(ref_qty * (1.0 - body.reductionPct / 100.0), 4)
+    share = float(d.get("attributionSharePct") or 100) / 100.0
+    baseline_kg = round(ref_qty * float(fac) * share, 2)
+
+    d["revisedQty"] = revised_qty
+    if act.status in ("approved", "submitted"):
+        act.status = "draft"
+        d["status"] = "draft"
+        d["reviewNote"] = "Revised quantity updated via Tool 3 intervention — re-submission required."
+    act.data = d
+    act.version += 1
+    act.updated_by = user.name
+    act.updated_at = utcnow()
+
+    scn_id = f"SCN-{uuid.uuid4().hex[:8].upper()}"
+    scn_data = {
+        "id": scn_id,
+        "title": body.title.strip() or f"Reduce {d.get('activityName', act.id)} by {body.reductionPct:g}%",
+        "faNo": act.fa_no,
+        "faName": d.get("faName", f"FA {act.fa_no:02d}"),
+        "activityId": act.id,
+        "baselineRunId": body.baselineRunId,
+        "factorId": fid,
+        "isoType": "Changes in consumption",
+        "baselineKg": baseline_kg,
+        "reductionPct": body.reductionPct,
+        "owner": act.owner_name,
+        "dueDate": body.dueDate,
+        "status": "Proposed",
+        "benchmarkNote": f"Atomic intervention linked to {body.baselineRunId or 'live reference'} ({fid}).",
+    }
+    db.add(Scenario(id=scn_id, fa_no=act.fa_no, data=scn_data, created_by=user.name, created_at=utcnow()))
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=act.fa_no,
+        action="INTERVENTION_APPLIED",
+        target=scn_id,
+        detail=f"{act.id}: revisedQty={revised_qty} ({body.reductionPct:g}% cut)",
+    ))
+    db.flush()
+    rev_run = create_inventory_run(
+        RunRequest(stage="Revised", scope2Method="location", reTariffPct=0.0, runPolicy="working_draft"),
+        user=user,
+        db=db,
+    )
+    return {
+        "scenario": scn_data,
+        "activityId": act.id,
+        "revisedQty": revised_qty,
+        "revisedRun": rev_run,
+    }
 
 
 # ==================== TOOL 4: PROCUREMENT BIDS & ASSET REUSE ====================

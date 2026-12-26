@@ -307,13 +307,17 @@ def change_status(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Cannot approve directly from '{act.status}' — activity must be 'submitted' first.",
             )
-        # Round-6 audit fix: Require at least 1 attached evidence record before approving countable activities
+        # Round-6 / Defect 04 (P0): Require substantive evidence (binary file OR reference_no >= 3 chars)!
         if body.status == "approved" and not (act.data or {}).get("isSharedReference"):
-            ev_cnt = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).count()
-            if ev_cnt == 0:
+            evs = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).all()
+            valid_ev = [
+                e for e in evs
+                if bool(e.storage_key) or len((e.reference_no or "").strip()) >= 3
+            ]
+            if len(valid_ev) == 0:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="ISO 14064-3 Gate: attach at least 1 evidence item before approving this activity.",
+                    detail="ISO 14064-3 Gate: attach a binary proof file or a valid external reference number (>=3 chars) before approving.",
                 )
     else:
         assert_can_write_fa(user, act.fa_no)
@@ -466,11 +470,14 @@ def update_event_meta(body: dict, user: User = Depends(get_current_user), db: Se
 @router.post("/reference/freeze")
 def freeze_reference(
     force: bool = False,
+    run_policy: str = "working_draft",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if user.role not in ("admin", "reviewer"):
         raise HTTPException(status_code=403, detail="Only Admin or Reviewer can freeze Reference Baseline.")
+    if run_policy not in ("working_draft", "submitted_only", "approved_only"):
+        raise HTTPException(status_code=422, detail="run_policy must be working_draft, submitted_only, or approved_only.")
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     if not meta:
         raise HTTPException(status_code=404, detail="Event meta not found.")
@@ -482,15 +489,16 @@ def freeze_reference(
             detail=f"Reference baseline is already frozen at {existing_data.get('frozenRunId')}. Pass ?force=true explicitly to replace it.",
         )
     from .tool2 import RunRequest, create_inventory_run
-    # Actually execute and pin an immutable Reference InventoryRun snapshot
+    # Defect 05 (P0): Execute and pin Reference snapshot with explicit runPolicy (working vs approved)
     run_summary = create_inventory_run(
-        RunRequest(stage="Reference", scope2Method="location", reTariffPct=0.0),
+        RunRequest(stage="Reference", scope2Method="location", reTariffPct=0.0, runPolicy=run_policy),
         user=user,
         db=db,
     )
     data = dict(meta.data or {})
     data["referenceFrozen"] = True
     data["frozenRunId"] = run_summary["id"]
+    data["frozenRunPolicy"] = run_policy
     data["referenceFrozenAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     data["referenceFrozenBy"] = user.name
     meta.data = data
@@ -502,10 +510,16 @@ def freeze_reference(
         fa_no=None,
         action="REFERENCE_FROZEN",
         target=run_summary["id"],
-        detail=f"Pinned immutable Reference Baseline snapshot {run_summary['id']} ({run_summary['totalKg']} kg CO2e).",
+        detail=f"Pinned Reference snapshot {run_summary['id']} (policy={run_policy}, {run_summary['totalKg']} kg CO2e).",
     ))
     db.commit()
-    return {"eventMeta": meta.data, "version": meta.version, "frozenRunId": run_summary["id"], "totalKg": run_summary["totalKg"]}
+    return {
+        "eventMeta": meta.data,
+        "version": meta.version,
+        "frozenRunId": run_summary["id"],
+        "frozenRunPolicy": run_policy,
+        "totalKg": run_summary["totalKg"],
+    }
 
 
 @router.post("/reference/unfreeze")

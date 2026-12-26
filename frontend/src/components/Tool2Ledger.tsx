@@ -116,9 +116,12 @@ export default function Tool2Ledger({
   const handleOpenQuickEdit = (a: typeof state.activities[number]) => {
     setEditActId(a.id);
     setEditFactorId((a as unknown as { factorId?: string }).factorId || "");
-    setEditInitQty(String((a as unknown as { initialQty?: number }).initialQty ?? a.referenceQty ?? 0));
+    // Defect 06 (P1): Do NOT silently prefill missing Initial/Revised quantities with referenceQty!
+    const rawInit = (a as unknown as { initialQty?: number | null }).initialQty;
+    const rawRev = (a as unknown as { revisedQty?: number | null }).revisedQty;
+    setEditInitQty(rawInit === null || rawInit === undefined ? "" : String(rawInit));
     setEditRefQty(String(a.referenceQty ?? 0));
-    setEditRevQty(String((a as unknown as { revisedQty?: number }).revisedQty ?? a.referenceQty ?? 0));
+    setEditRevQty(rawRev === null || rawRev === undefined ? "" : String(rawRev));
     setEditActQty(a.actualQty === null || a.actualQty === undefined ? "" : String(a.actualQty));
   };
 
@@ -265,8 +268,12 @@ export default function Tool2Ledger({
   }, [state.activities, currentUser]);
 
   const countable = visible.filter(isCountable);
+  // Defect 03 (P0): Resolve live SQLite factorId value for preview parity with backend!
   const adjustedKg = (a: (typeof visible)[number]) => {
-    const base = calcReferenceKg(a);
+    if (!isCountable(a)) return 0;
+    const fid = (a as unknown as { factorId?: string }).factorId;
+    const ef = fid ? factors.find((f) => f.id === fid) : undefined;
+    const base = ef ? a.referenceQty * ef.value * (a.attributionSharePct / 100) : calcReferenceKg(a);
     if (scope2Method === "market" && a.scope === "Scope 2") {
       return Number((base * (1 - reTariffPct / 100)).toFixed(2));
     }
@@ -475,17 +482,29 @@ export default function Tool2Ledger({
                 ))}
               </select>
             </div>
-            {editActId && (
+            {editActId && (() => {
+              const editAct = visible.find((x) => x.id === editActId);
+              const actUnit = (editAct?.unit || "").toLowerCase();
+              // Defect 08 (P1): Filter Factor Picker strictly to Approved + matching unit!
+              const compatibleFactors = factors.filter((f) => {
+                const st = f.status.toLowerCase();
+                const isApp = st === "approved" || st === "approved (demo)";
+                const unitOk = !actUnit || f.unit.toLowerCase() === actUnit;
+                return isApp && unitOk;
+              });
+              return (
               <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end pt-1">
                 <label className="md:col-span-2 space-y-0.5">
-                  <span className="text-[10.5px] font-semibold text-[#526B63]">Approved Factor ID</span>
+                  <span className="text-[10.5px] font-semibold text-[#526B63]">
+                    Approved Factor ID ({editAct?.unit} only · {compatibleFactors.length} match)
+                  </span>
                   <select
                     value={editFactorId}
                     onChange={(e) => setEditFactorId(e.target.value)}
                     className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5"
                   >
-                    <option value="">(Unlinked / embedded)</option>
-                    {factors.map((f) => (
+                    <option value="">(Select approved {editAct?.unit} factor)</option>
+                    {compatibleFactors.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.id} · {f.value}/{f.unit} ({f.status})
                       </option>
@@ -494,7 +513,7 @@ export default function Tool2Ledger({
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10.5px] font-semibold text-[#526B63]">Initial</span>
-                  <input type="number" min={0} step="any" value={editInitQty} onChange={(e) => setEditInitQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
+                  <input type="number" min={0} step="any" placeholder="Missing" value={editInitQty} onChange={(e) => setEditInitQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10.5px] font-semibold text-[#526B63]">Reference</span>
@@ -502,7 +521,7 @@ export default function Tool2Ledger({
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10.5px] font-semibold text-[#526B63]">Revised</span>
-                  <input type="number" min={0} step="any" value={editRevQty} onChange={(e) => setEditRevQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
+                  <input type="number" min={0} step="any" placeholder="Missing" value={editRevQty} onChange={(e) => setEditRevQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
                 </label>
                 <div className="flex gap-1.5 items-end">
                   <label className="flex-1 space-y-0.5">
@@ -518,7 +537,8 @@ export default function Tool2Ledger({
                   </button>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
         )}
         <div className="ew-card overflow-hidden">

@@ -158,6 +158,7 @@ def update_factor(factor_id: str, body: FactorPayload, user: User = Depends(get_
         raise HTTPException(status_code=404, detail="Factor not found.")
     if body.value < 0:
         raise HTTPException(status_code=422, detail="Factor value cannot be negative.")
+    old_val, old_unit, old_status = row.value, row.unit, row.status
     row.stream = body.stream.strip()
     row.unit = body.unit.strip()
     row.value = body.value
@@ -167,16 +168,39 @@ def update_factor(factor_id: str, body: FactorPayload, user: User = Depends(get_
     row.version += 1
     row.updated_by = user.name
     row.updated_at = utcnow()
+    # Defect 02 (P0): Material factor edit invalidates dependent submitted/approved activities!
+    demoted_ids = []
+    if old_val != row.value or old_unit != row.unit or old_status != row.status:
+        linked_acts = db.query(Activity).filter(Activity.status.in_(("approved", "submitted"))).all()
+        for act in linked_acts:
+            d = dict(act.data or {})
+            if str(d.get("factorId") or "").strip() == factor_id:
+                act.status = "draft"
+                act.version += 1
+                d["status"] = "draft"
+                d["reviewNote"] = f"Linked factor {factor_id} changed to v{row.version} ({row.value} kg/{row.unit}, {row.status}) — re-submission required."
+                act.data = d
+                act.updated_by = user.name
+                act.updated_at = utcnow()
+                demoted_ids.append(act.id)
+                db.add(AuditLog(
+                    actor_email=user.email,
+                    actor_name=user.name,
+                    fa_no=act.fa_no,
+                    action="FACTOR_CHANGE_REREVIEW",
+                    target=act.id,
+                    detail=f"Demoted to draft because {factor_id} updated to v{row.version}.",
+                ))
     db.add(AuditLog(
         actor_email=user.email,
         actor_name=user.name,
         fa_no=None,
         action="FACTOR_UPDATED",
         target=factor_id,
-        detail=f"v{row.version}: {row.value} kg/{row.unit} ({row.status})",
+        detail=f"v{row.version}: {row.value} kg/{row.unit} ({row.status}); demoted={len(demoted_ids)}",
     ))
     db.commit()
-    return _factor_out(row)
+    return {**_factor_out(row), "demotedActivities": demoted_ids}
 
 
 @router.delete("/factors/{factor_id}")
@@ -302,9 +326,27 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
                 continue
             qty_raw = d.get("actualQty")
         elif body.stage == "Initial":
-            qty_raw = d.get("initialQty") if d.get("initialQty") is not None else d.get("referenceQty", 0)
+            if d.get("initialQty") is None:
+                gap_count += 1
+                results.append({
+                    "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                    "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                    "factorId": used_factor_id, "reason": "Missing initialQty — reference estimate not substituted",
+                    "kgCO2e": None,
+                })
+                continue
+            qty_raw = d.get("initialQty")
         elif body.stage == "Revised":
-            qty_raw = d.get("revisedQty") if d.get("revisedQty") is not None else d.get("referenceQty", 0)
+            if d.get("revisedQty") is None:
+                gap_count += 1
+                results.append({
+                    "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                    "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                    "factorId": used_factor_id, "reason": "Missing revisedQty — reference estimate not substituted",
+                    "kgCO2e": None,
+                })
+                continue
+            qty_raw = d.get("revisedQty")
         else:
             qty_raw = d.get("referenceQty", 0)
 
@@ -447,6 +489,11 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
         vis_lines = [ln for ln in (pinned_run.results or []) if can_read_fa(user, int(ln.get("faNo", 0)))]
         if not is_global and not vis_lines:
             raise HTTPException(status_code=403, detail="Access denied: run contains no permitted Functional Areas.")
+        # Defect 01 (P0): Compute coverage STRICTLY over the snapshot's own activity IDs (no 11+30=41 mismatch!)
+        act_by_id = {a.id: a for a in acts}
+        snap_ready = 0
+        snap_comp_ref = Decimal("0")
+        snap_comp_act = Decimal("0")
         ref_scope = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
         ref_total = Decimal("0")
         gap_count = 0
@@ -460,6 +507,14 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
             sc = ln.get("scope", "Scope 3")
             if sc in ref_scope:
                 ref_scope[sc] += kg_d
+            live_a = act_by_id.get(ln["id"])
+            live_act_qty = (live_a.data or {}).get("actualQty") if live_a else None
+            if live_act_qty is not None:
+                snap_ready += 1
+                share_d = _d(ln.get("sharePct") or 100) / Decimal("100")
+                fac_d = _d(ln.get("factor") or 0)
+                snap_comp_ref += kg_d
+                snap_comp_act += _d(live_act_qty) * fac_d * share_d
             hotspots.append({
                 "id": ln["id"],
                 "faNo": int(ln.get("faNo", 0)),
@@ -467,7 +522,7 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
                 "scope": sc,
                 "unit": ln.get("unit", ""),
                 "referenceQty": float(ln.get("qty") or 0),
-                "actualQty": None,
+                "actualQty": live_act_qty,
                 "factor": float(ln.get("factor") or 0),
                 "factorId": ln.get("factorId") or "embedded",
                 "sharePct": float(ln.get("sharePct") or 100),
@@ -475,6 +530,10 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
             })
         hotspots.sort(key=lambda x: x["refKg"], reverse=True)
         run_meta = (pinned_run.dq_summary or {}).get("_meta", {})
+        snap_total_cnt = len(vis_lines)
+        snap_cov_pct = round((snap_ready / snap_total_cnt * 100.0), 1) if snap_total_cnt else 0.0
+        snap_var_kg = _round2(snap_comp_act - snap_comp_ref)
+        snap_var_pct = round((float(snap_comp_act - snap_comp_ref) / float(snap_comp_ref) * 100.0), 1) if snap_comp_ref > 0 else None
         return {
             "sourceMode": "snapshot",
             "runStage": pinned_run.stage,
@@ -482,21 +541,24 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
             "engineVersion": pinned_run.engine_version,
             "referenceFrozen": bool(meta_data.get("referenceFrozen")),
             "frozenRunId": meta_data.get("frozenRunId"),
+            "frozenRunPolicy": meta_data.get("frozenRunPolicy", "working_draft"),
             "selectedRunId": pinned_run.id,
-            "totalActivities": len(vis_lines),
-            "countableTotal": len(vis_lines),
+            "totalActivities": snap_total_cnt,
+            "countableTotal": snap_total_cnt,
             "approvedCount": sum(1 for a in acts if a.status == "approved"),
             "linkedFactorCount": sum(1 for ln in vis_lines if ln.get("factorId") and ln.get("factorId") != "embedded"),
             "gapCount": gap_count,
             "refTotalKg": _round2(ref_total),
             "refScopeKg": {k: _round2(v) for k, v in ref_scope.items()},
-            "actualReadyCount": actual_ready,
-            "actualAwaitingCount": len(countable) - actual_ready,
-            "actualCoveragePct": coverage_pct,
-            "comparableRefKg": _round2(comp_ref),
-            "comparableActualKg": _round2(comp_act),
-            "comparableVarianceKg": comparable_var_kg,
-            "comparableVariancePct": comparable_var_pct,
+            "actualReadyCount": snap_ready,
+            "actualAwaitingCount": snap_total_cnt - snap_ready,
+            "actualCoveragePct": snap_cov_pct,
+            "comparableRefKg": _round2(snap_comp_ref),
+            "comparableActualKg": _round2(snap_comp_act),
+            "comparableVarianceKg": snap_var_kg,
+            "comparableVariancePct": snap_var_pct,
+            "liveCoveragePct": coverage_pct,
+            "liveCountableTotal": len(countable),
             "topHotspots": hotspots[:10],
         }
 

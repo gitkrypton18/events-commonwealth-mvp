@@ -33,6 +33,7 @@ export default function Tool3Reductions({
   const [dashSummary, setDashSummary] = useState<DashboardSummary | null>(null);
   const [selectedHotspotId, setSelectedHotspotId] = useState<string>("");
   const [hotspotCutPct, setHotspotCutPct] = useState<number>(20);
+  const [applyingIntervention, setApplyingIntervention] = useState(false);
 
   const canSaveConfig = currentUser ? canReview(currentUser) : false;
 
@@ -209,36 +210,30 @@ export default function Tool3Reductions({
                 {getStoredToken() && (
                   <button
                     type="button"
+                    disabled={applyingIntervention}
                     onClick={async () => {
-                      const act = state.activities.find((a) => a.id === hs.id);
-                      if (!act) return;
+                      setApplyingIntervention(true);
+                      setSaveErr(null);
+                      setSaveMsg(null);
                       try {
-                        const updated = { ...act, revisedQty: Number(revisedQty.toFixed(2)) };
-                        await api.updateActivity(act.id, updated, act.version);
-                        await api.addScenario({
-                          id: `SCN-HS-${Date.now().toString().slice(-4)}`,
-                          title: `Reduce ${hs.activityName} by ${hotspotCutPct}%`,
-                          faNo: act.faNo,
-                          faName: act.faName,
-                          activityId: act.id,
-                          isoType: "Changes in consumption",
-                          baselineKg: hs.refKg,
+                        const res = await api.applyInterventionAtomic({
+                          activityId: hs.id,
                           reductionPct: hotspotCutPct,
-                          owner: act.ownerName,
-                          dueDate: "2029-06-30",
-                          status: "Proposed",
-                          benchmarkNote: `Linked to ${dashSummary.frozenRunId || "live inventory"} (${hs.factorId}).`,
+                          baselineRunId: dashSummary.frozenRunId,
                         });
-                        const revRun = await api.createTool2Run("Revised", "location", 0, "working_draft");
-                        setSaveMsg(`Saved revisedQty=${revisedQty.toFixed(1)} ${hs.unit}, scenario logged, and Revised run ${revRun.id} (${formatKg(revRun.totalKg)}) created!`);
+                        setSaveMsg(
+                          `Atomic save: revisedQty=${res.revisedQty.toFixed(1)} ${hs.unit}, scenario ${res.scenario.id} logged, Revised run ${res.revisedRun.id} (${formatKg(res.revisedRun.totalKg)}) created!`
+                        );
                         onRefreshState?.();
                       } catch (err: unknown) {
                         setSaveErr(err instanceof Error ? err.message : "Failed to apply intervention");
+                      } finally {
+                        setApplyingIntervention(false);
                       }
                     }}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#0F3D2E] hover:bg-[#175742] text-white text-[10.5px] font-semibold"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#0F3D2E] hover:bg-[#175742] text-white text-[10.5px] font-semibold disabled:opacity-50"
                   >
-                    Apply to Revised Plan
+                    {applyingIntervention ? "Applying..." : "Apply to Revised Plan"}
                   </button>
                 )}
               </div>
