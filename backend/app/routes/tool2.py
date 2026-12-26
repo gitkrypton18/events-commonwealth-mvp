@@ -465,11 +465,11 @@ def commit_csv(body: CsvCommitRequest, user: User = Depends(get_current_user), d
 
         d = dict(act.data or {})
         d[body.field] = qty_val
-        # P0-B: Demote approved records to draft when CSV alters quantities!
-        if act.status == "approved":
+        # P0-B: Demote approved/submitted records to draft when CSV alters quantities!
+        if act.status in ("approved", "submitted"):
             act.status = "draft"
             d["status"] = "draft"
-            d["reviewNote"] = "Quantity updated via CSV import after approval — re-review required."
+            d["reviewNote"] = "Quantity updated via CSV import after submission/approval — re-submission required."
         act.data = d
         act.version += 1
         act.updated_by = user.name

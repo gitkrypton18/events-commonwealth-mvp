@@ -306,7 +306,7 @@ def delete_registry_entry(entry_id: str, user: User = Depends(get_current_user),
     return {"ok": True}
 
 
-def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, scope_totals: dict, kind: str, snapshot_id: str = "live-unfrozen") -> bytes:
+def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, scope_totals: dict, kind: str, snapshot_id: str = "live-unfrozen", stage_label: str = "Reference") -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -335,7 +335,7 @@ def _build_pdf_bytes(title: str, entity: str, total_t: float, act_count: int, sc
             f"Generated: <b>{utcnow().strftime('%Y-%m-%d %H:%M UTC')}</b> &nbsp;|&nbsp; Records: <b>{act_count}</b>",
             sub_style,
         ),
-        Paragraph("Executive Scope Summary (Countable Reference Inventory)", sec_style),
+        Paragraph(f"Executive Scope Summary (Countable {stage_label} Inventory)", sec_style),
     ]
 
     data = [
@@ -423,10 +423,10 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
     if kind == "csv":
         buf = io.StringIO()
         w = csv.writer(buf)
-        if pinned_run and pinned_run.results:
-            # Round-3 audit fix: Export pinned snapshot rows (NOT live mutable records!)
+        if pinned_run is not None:
+            # Round-3/4 audit fix: Export pinned snapshot rows (even if empty — NEVER fall back to live!)
             w.writerow(["snapshot_run_id", "id", "fa_no", "activity_name", "scope", "qty", "unit", "factor", "share_pct", "status", "kg_co2e"])
-            for ln in pinned_run.results:
+            for ln in (pinned_run.results or []):
                 if not can_read_fa(user, int(ln.get("faNo", 0))):
                     continue
                 w.writerow([
@@ -473,8 +473,9 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
         fname = f"amdavad-2030-{snapshot_id}.csv" if pinned_run else "amdavad-2030-inventory-export.csv"
     else:
         scope_totals = {"Scope 1": 0.0, "Scope 2": 0.0, "Scope 3": 0.0}
-        if pinned_run and pinned_run.results:
-            for ln in pinned_run.results:
+        stage_label = pinned_run.stage if pinned_run is not None else "Live Reference"
+        if pinned_run is not None:
+            for ln in (pinned_run.results or []):
                 if can_read_fa(user, int(ln.get("faNo", 0))) and ln.get("kgCO2e") is not None:
                     sc = ln.get("scope", "Scope 3")
                     scope_totals[sc] = scope_totals.get(sc, 0.0) + float(ln["kgCO2e"])
@@ -493,16 +494,16 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
         }
         entity = meta_data.get("reportingEntity", "Amdavad 2030 OC")
         if format.lower() == "pdf":
-            content = _build_pdf_bytes(titles[kind], entity, total_t, len(acts), scope_totals, kind, snapshot_id=snapshot_id)
+            content = _build_pdf_bytes(titles[kind], entity, total_t, len(acts), scope_totals, kind, snapshot_id=snapshot_id, stage_label=stage_label)
             media = "application/pdf"
             fname = f"amdavad-2030-{kind}-report.pdf"
         else:
             md = [
                 f"# {titles[kind]}",
                 f"**STATUS: SYNTHETIC DEMO / DRAFT — NOT INDEPENDENTLY VERIFIED**",
-                f"**Snapshot Run ID:** `{snapshot_id}` · **Generated (UTC):** {utcnow().strftime('%Y-%m-%d %H:%M')}",
+                f"**Snapshot Run ID:** `{snapshot_id}` · **Stage:** `{stage_label}` · **Generated (UTC):** {utcnow().strftime('%Y-%m-%d %H:%M')}",
                 f"**Reporting Entity:** {entity}",
-                f"**Total Countable Reference Inventory:** {total_t:.3f} tCO₂e ({len(acts)} records)",
+                f"**Total Countable {stage_label} Inventory:** {total_t:.3f} tCO₂e ({len(acts)} records)",
                 "",
                 "## Scope Breakdown",
                 f"- **Scope 1:** {scope_totals['Scope 1']/1000:.3f} tCO₂e",

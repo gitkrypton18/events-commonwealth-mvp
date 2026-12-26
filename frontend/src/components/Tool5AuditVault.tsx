@@ -107,8 +107,10 @@ export default function Tool5AuditVault({
         const a = document.createElement("a");
         a.href = url;
         a.download = filename;
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         setExportStatus(`Exported ${filename} (SHA-256: ${sha256.slice(0, 16)}...) — logged to Audit Trail.`);
         return;
       } catch (err: unknown) {

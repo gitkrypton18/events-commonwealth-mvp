@@ -232,10 +232,10 @@ def update_activity(
     )
     act.boundary_decision = new_bd
     act.owner_name = str(rec.get("ownerName") or act.owner_name).strip()
-    if act.status == "approved" and material_changed:
+    if act.status in ("approved", "submitted") and material_changed:
         act.status = "draft"
         rec["status"] = "draft"
-        rec["reviewNote"] = "Record modified after approval — re-review required (ISO 14064-3)."
+        rec["reviewNote"] = "Record modified after submission/approval — re-submission required (ISO 14064-3)."
     act.data = rec
     act.version += 1
     act.updated_by = user.name
