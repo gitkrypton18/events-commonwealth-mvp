@@ -268,6 +268,22 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
             })
             continue
 
+        # Round-6 fix: approved_only inventory MUST use a linked registry factorId (no embedded factors!)
+        if body.runPolicy == "approved_only" and used_factor_id == "embedded":
+            gap_count += 1
+            results.append({
+                "id": a.id,
+                "faNo": a.fa_no,
+                "activityName": d.get("activityName", a.id),
+                "scope": a.scope,
+                "status": "GAP",
+                "activityStatus": a.status,
+                "factorId": "embedded",
+                "reason": "approved_only policy requires a linked approved registry factorId",
+                "kgCO2e": None,
+            })
+            continue
+
         # P0-C: Distinct lifecycle stages — NEVER silently substitute referenceQty for Actual!
         if body.stage == "Actual":
             if d.get("actualQty") is None:
@@ -386,28 +402,111 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
 
 @router.get("/dashboard-summary")
 def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Canonical single-source-of-truth summary for Overview Dashboard, Tool 3 hotspots & Tool 5."""
+    """Canonical single-source-of-truth summary.
+    - When `run_id` is passed (and != 'live'), reads strictly from that immutable InventoryRun (404 if missing!).
+    - When `run_id` is omitted and `event_meta.frozenRunId` exists, reads strictly from that frozen snapshot!
+    - Pass `run_id=live` explicitly to view the live working inventory with comparable actuals coverage.
+    """
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     meta_data = (meta.data or {}) if meta else {}
     ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
     all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
     acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
-
-    # Compute comparable-basis Reference vs Actuals coverage (NEVER compare full ref vs partial actual!)
     countable = [a for a in acts if _is_countable(a)]
-    ref_scope = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
-    ref_total = Decimal("0")
+
+    # Live comparable-basis actuals coverage (always clearly separated from frozen snapshot total!)
+    actual_ready = 0
     comp_ref = Decimal("0")
     comp_act = Decimal("0")
-    actual_ready = 0
-    gap_count = 0
     linked_factor_count = 0
-    hotspots = []
-
     for a in countable:
         d = a.data or {}
         if str(d.get("factorId") or "").strip():
             linked_factor_count += 1
+        fac, _gap, _uid = resolve_activity_factor(d, ef_map)
+        if fac is not None and d.get("actualQty") is not None:
+            share = _d(d.get("attributionSharePct", 100)) / Decimal("100")
+            actual_ready += 1
+            comp_ref += _d(d.get("referenceQty") or 0) * fac * share
+            comp_act += _d(d.get("actualQty")) * fac * share
+    coverage_pct = round((actual_ready / len(countable) * 100.0), 1) if countable else 0.0
+    comparable_var_kg = _round2(comp_act - comp_ref)
+    comparable_var_pct = round((float(comp_act - comp_ref) / float(comp_ref) * 100.0), 1) if comp_ref > 0 else None
+
+    # Resolve target snapshot run if requested or frozen
+    use_live = (run_id or "").lower() == "live"
+    target_run_id = None if use_live else (run_id or meta_data.get("frozenRunId"))
+    pinned_run = None
+    if target_run_id:
+        pinned_run = db.query(InventoryRun).filter(InventoryRun.id == target_run_id).first()
+        if not pinned_run:
+            raise HTTPException(status_code=404, detail=f"Snapshot run '{target_run_id}' not found.")
+
+    if pinned_run is not None:
+        is_global = user.role in ("admin", "reviewer", "leadership")
+        vis_lines = [ln for ln in (pinned_run.results or []) if can_read_fa(user, int(ln.get("faNo", 0)))]
+        if not is_global and not vis_lines:
+            raise HTTPException(status_code=403, detail="Access denied: run contains no permitted Functional Areas.")
+        ref_scope = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
+        ref_total = Decimal("0")
+        gap_count = 0
+        hotspots = []
+        for ln in vis_lines:
+            if ln.get("status") != "OK" or ln.get("kgCO2e") is None:
+                gap_count += 1
+                continue
+            kg_d = _d(ln["kgCO2e"])
+            ref_total += kg_d
+            sc = ln.get("scope", "Scope 3")
+            if sc in ref_scope:
+                ref_scope[sc] += kg_d
+            hotspots.append({
+                "id": ln["id"],
+                "faNo": int(ln.get("faNo", 0)),
+                "activityName": ln.get("activityName", ln["id"]),
+                "scope": sc,
+                "unit": ln.get("unit", ""),
+                "referenceQty": float(ln.get("qty") or 0),
+                "actualQty": None,
+                "factor": float(ln.get("factor") or 0),
+                "factorId": ln.get("factorId") or "embedded",
+                "sharePct": float(ln.get("sharePct") or 100),
+                "refKg": _round2(kg_d),
+            })
+        hotspots.sort(key=lambda x: x["refKg"], reverse=True)
+        run_meta = (pinned_run.dq_summary or {}).get("_meta", {})
+        return {
+            "sourceMode": "snapshot",
+            "runStage": pinned_run.stage,
+            "runPolicy": run_meta.get("runPolicy", "working_draft"),
+            "engineVersion": pinned_run.engine_version,
+            "referenceFrozen": bool(meta_data.get("referenceFrozen")),
+            "frozenRunId": meta_data.get("frozenRunId"),
+            "selectedRunId": pinned_run.id,
+            "totalActivities": len(vis_lines),
+            "countableTotal": len(vis_lines),
+            "approvedCount": sum(1 for a in acts if a.status == "approved"),
+            "linkedFactorCount": sum(1 for ln in vis_lines if ln.get("factorId") and ln.get("factorId") != "embedded"),
+            "gapCount": gap_count,
+            "refTotalKg": _round2(ref_total),
+            "refScopeKg": {k: _round2(v) for k, v in ref_scope.items()},
+            "actualReadyCount": actual_ready,
+            "actualAwaitingCount": len(countable) - actual_ready,
+            "actualCoveragePct": coverage_pct,
+            "comparableRefKg": _round2(comp_ref),
+            "comparableActualKg": _round2(comp_act),
+            "comparableVarianceKg": comparable_var_kg,
+            "comparableVariancePct": comparable_var_pct,
+            "topHotspots": hotspots[:10],
+        }
+
+    # Live working inventory fallback (explicitly tagged sourceMode='live_working')
+    ref_scope = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
+    ref_total = Decimal("0")
+    gap_count = 0
+    hotspots = []
+    for a in countable:
+        d = a.data or {}
         fac, _gap, used_id = resolve_activity_factor(d, ef_map)
         if fac is None:
             gap_count += 1
@@ -430,22 +529,16 @@ def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_cu
             "sharePct": float(share * Decimal("100")),
             "refKg": _round2(r_kg),
         })
-        if d.get("actualQty") is not None:
-            actual_ready += 1
-            a_kg = _d(d.get("actualQty")) * fac * share
-            comp_ref += r_kg
-            comp_act += a_kg
-
     hotspots.sort(key=lambda x: x["refKg"], reverse=True)
-    coverage_pct = round((actual_ready / len(countable) * 100.0), 1) if countable else 0.0
-    comparable_var_kg = _round2(comp_act - comp_ref)
-    comparable_var_pct = round((float(comp_act - comp_ref) / float(comp_ref) * 100.0), 1) if comp_ref > 0 else None
 
     return {
+        "sourceMode": "live_working",
+        "runStage": "Live Working",
+        "runPolicy": "working_draft",
         "engineVersion": ENGINE_VERSION,
         "referenceFrozen": bool(meta_data.get("referenceFrozen")),
         "frozenRunId": meta_data.get("frozenRunId"),
-        "selectedRunId": run_id or meta_data.get("frozenRunId") or None,
+        "selectedRunId": None,
         "totalActivities": len(acts),
         "countableTotal": len(countable),
         "approvedCount": sum(1 for a in acts if a.status == "approved"),
@@ -471,11 +564,13 @@ def list_inventory_runs(user: User = Depends(get_current_user), db: Session = De
     out = []
     for r in rows:
         all_lines = r.results or []
+        rmeta = (r.dq_summary or {}).get("_meta", {})
         if is_global:
             out.append({
                 "id": r.id,
                 "stage": r.stage,
                 "scope2Method": r.scope2_method,
+                "runPolicy": rmeta.get("runPolicy", "working_draft"),
                 "reTariffPct": r.re_tariff_pct,
                 "engineVersion": r.engine_version,
                 "totalKg": r.total_kg,
@@ -483,6 +578,8 @@ def list_inventory_runs(user: User = Depends(get_current_user), db: Session = De
                 "bufferKg": r.buffer_kg,
                 "scopeTotals": r.scope_totals,
                 "dqSummary": r.dq_summary,
+                "gapCount": rmeta.get("gapCount", 0),
+                "coveragePct": rmeta.get("coveragePct", 0.0),
                 "createdBy": r.created_by,
                 "createdAt": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
                 "lineCount": len(all_lines),
@@ -493,11 +590,14 @@ def list_inventory_runs(user: User = Depends(get_current_user), db: Session = De
             if not vis:
                 continue
             sc_total = round(sum(float(ln["kgCO2e"]) for ln in vis if ln.get("kgCO2e") is not None), 2)
+            sc_gaps = sum(1 for ln in vis if ln.get("status") != "OK" or ln.get("kgCO2e") is None)
+            sc_cov = round(((len(vis) - sc_gaps) / len(vis) * 100.0), 1) if vis else 0.0
             sc_buf = round(sc_total * (1.0 + float(r.buffer_pct or 30.0) / 100.0), 2)
             out.append({
                 "id": r.id,
                 "stage": r.stage,
                 "scope2Method": r.scope2_method,
+                "runPolicy": rmeta.get("runPolicy", "working_draft"),
                 "reTariffPct": r.re_tariff_pct,
                 "engineVersion": r.engine_version,
                 "totalKg": sc_total,
@@ -505,6 +605,8 @@ def list_inventory_runs(user: User = Depends(get_current_user), db: Session = De
                 "bufferKg": sc_buf,
                 "scopeTotals": {},
                 "dqSummary": {},
+                "gapCount": sc_gaps,
+                "coveragePct": sc_cov,
                 "createdBy": r.created_by,
                 "createdAt": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
                 "lineCount": len(vis),

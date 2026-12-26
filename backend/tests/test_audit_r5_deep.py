@@ -16,6 +16,7 @@ def _login(email: str, password: str) -> dict[str, str]:
 
 
 def test_p0_01_ioc_and_ghg_crosswalk_separated():
+    # Also ensure test checks embedded factor blocked properly (attach evidence first since R6 enforces evidence gate!)
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     gen = client.post("/v1/register/fa/1/generate-plan", json={"includeShared": False}, headers=admin)
     assert gen.status_code == 201
@@ -32,6 +33,7 @@ def test_p0_01_ioc_and_ghg_crosswalk_separated():
 
 
 def test_p0_02_03_04_06_07_factors_allowlist_policy_and_dashboard_summary():
+    # Also ensure test checks embedded factor blocked properly (attach evidence first since R6 enforces evidence gate!)
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
 
@@ -75,6 +77,7 @@ def test_p0_02_03_04_06_07_factors_allowlist_policy_and_dashboard_summary():
 
 
 def test_p0_10_13_p1_13_strict_validation_freeze_guard_and_bid_range():
+    # Also ensure test checks embedded factor blocked properly (attach evidence first since R6 enforces evidence gate!)
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
 
     # P0-10: Invalid scope rejected (422)
@@ -114,6 +117,7 @@ def test_p0_10_13_p1_13_strict_validation_freeze_guard_and_bid_range():
 
 
 def test_p0_08_09_11_evidence_delete_demotes_and_snapshot_record_count():
+    # Also ensure test checks embedded factor blocked properly (attach evidence first since R6 enforces evidence gate!)
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
 

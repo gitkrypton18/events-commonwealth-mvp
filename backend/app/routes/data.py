@@ -307,6 +307,14 @@ def change_status(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Cannot approve directly from '{act.status}' — activity must be 'submitted' first.",
             )
+        # Round-6 audit fix: Require at least 1 attached evidence record before approving countable activities
+        if body.status == "approved" and not (act.data or {}).get("isSharedReference"):
+            ev_cnt = db.query(EvidenceFile).filter(EvidenceFile.activity_id == activity_id).count()
+            if ev_cnt == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="ISO 14064-3 Gate: attach at least 1 evidence item before approving this activity.",
+                )
     else:
         assert_can_write_fa(user, act.fa_no)
 

@@ -502,8 +502,11 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
             "scorecard": "Amdavad 2030 — Public Credibility & Legacy Scorecard",
         }
         entity = meta_data.get("reportingEntity", "Amdavad 2030 OC")
-        # P0-11: Record count & metadata MUST come strictly from pinned_run (never live len(acts)!)
-        report_record_count = len(pinned_run.results or []) if pinned_run is not None else len(acts)
+        # P0-11 / Round-6: Scoped record count strictly from pinned_run (never live len(acts) or other FAs!)
+        if pinned_run is not None:
+            report_record_count = sum(1 for ln in (pinned_run.results or []) if can_read_fa(user, int(ln.get("faNo", 0))))
+        else:
+            report_record_count = len(acts)
         if format.lower() == "pdf":
             content = _build_pdf_bytes(titles[kind], entity, total_t, report_record_count, scope_totals, kind, snapshot_id=snapshot_id, stage_label=stage_label)
             media = "application/pdf"

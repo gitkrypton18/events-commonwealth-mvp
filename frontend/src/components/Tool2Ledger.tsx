@@ -105,7 +105,43 @@ export default function Tool2Ledger({
   const [newEfVal, setNewEfVal] = useState("0.727");
   const [newEfSource, setNewEfSource] = useState("");
   const [efMsg, setEfMsg] = useState("");
+  const [editActId, setEditActId] = useState<string>("");
+  const [editFactorId, setEditFactorId] = useState<string>("");
+  const [editInitQty, setEditInitQty] = useState<string>("");
+  const [editRefQty, setEditRefQty] = useState<string>("");
+  const [editRevQty, setEditRevQty] = useState<string>("");
+  const [editActQty, setEditActQty] = useState<string>("");
   const adminMode = isAdmin(currentUser);
+
+  const handleOpenQuickEdit = (a: typeof state.activities[number]) => {
+    setEditActId(a.id);
+    setEditFactorId((a as unknown as { factorId?: string }).factorId || "");
+    setEditInitQty(String((a as unknown as { initialQty?: number }).initialQty ?? a.referenceQty ?? 0));
+    setEditRefQty(String(a.referenceQty ?? 0));
+    setEditRevQty(String((a as unknown as { revisedQty?: number }).revisedQty ?? a.referenceQty ?? 0));
+    setEditActQty(a.actualQty === null || a.actualQty === undefined ? "" : String(a.actualQty));
+  };
+
+  const handleSaveQuickEdit = async () => {
+    const act = state.activities.find((a) => a.id === editActId);
+    if (!act) return;
+    try {
+      const payload = {
+        ...act,
+        factorId: editFactorId || undefined,
+        initialQty: editInitQty === "" ? undefined : Number(editInitQty),
+        referenceQty: Number(editRefQty || 0),
+        revisedQty: editRevQty === "" ? undefined : Number(editRevQty),
+        actualQty: editActQty === "" ? null : Number(editActQty),
+      } as typeof act;
+      await api.updateActivity(act.id, payload, act.version);
+      setRunMsg(`Saved 4-stage quantities & factorId (${editFactorId || "embedded"}) for ${act.id}.`);
+      setEditActId("");
+      onRefreshState?.();
+    } catch (err) {
+      setRunMsg(err instanceof Error ? err.message : "Save failed");
+    }
+  };
 
   const handleAddFactor = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -413,6 +449,76 @@ export default function Tool2Ledger({
         {runMsg && (
           <div className="p-3 rounded-xl bg-[#D9F0DC]/50 border border-[#22A652]/30 text-xs font-semibold text-[#0F3D2E]">
             {runMsg}
+          </div>
+        )}
+        {/* Round-6: In-UI 4-Stage Quantities & Approved Factor Registry Picker */}
+        {getStoredToken() && visible.some(isCountable) && (
+          <div className="ew-card p-4 bg-[#F8FBF6] border-[#DCE9E0] space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-heading font-bold text-[#0F3D2E]">
+                Configure 4-Stage Quantities &amp; Linked Factor ID (Live SQLite)
+              </span>
+              <select
+                value={editActId}
+                onChange={(e) => {
+                  const found = visible.find((x) => x.id === e.target.value);
+                  if (found) handleOpenQuickEdit(found);
+                  else setEditActId("");
+                }}
+                className="rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F3D2E] max-w-[320px]"
+              >
+                <option value="">Select activity to edit stages / factor...</option>
+                {visible.filter(isCountable).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.id} — {a.activityName} ({a.unit})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {editActId && (
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end pt-1">
+                <label className="md:col-span-2 space-y-0.5">
+                  <span className="text-[10.5px] font-semibold text-[#526B63]">Approved Factor ID</span>
+                  <select
+                    value={editFactorId}
+                    onChange={(e) => setEditFactorId(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5"
+                  >
+                    <option value="">(Unlinked / embedded)</option>
+                    {factors.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.id} · {f.value}/{f.unit} ({f.status})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10.5px] font-semibold text-[#526B63]">Initial</span>
+                  <input type="number" min={0} step="any" value={editInitQty} onChange={(e) => setEditInitQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10.5px] font-semibold text-[#526B63]">Reference</span>
+                  <input type="number" min={0} step="any" value={editRefQty} onChange={(e) => setEditRefQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10.5px] font-semibold text-[#526B63]">Revised</span>
+                  <input type="number" min={0} step="any" value={editRevQty} onChange={(e) => setEditRevQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
+                </label>
+                <div className="flex gap-1.5 items-end">
+                  <label className="flex-1 space-y-0.5">
+                    <span className="text-[10.5px] font-semibold text-[#526B63]">Actual</span>
+                    <input type="number" min={0} step="any" placeholder="Gap" value={editActQty} onChange={(e) => setEditActQty(e.target.value)} className="w-full rounded-lg border border-[#DCE9E0] bg-white px-2 py-1.5" />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveQuickEdit()}
+                    className="px-3 py-1.5 rounded-lg bg-[#0F3D2E] hover:bg-[#175742] text-white font-semibold whitespace-nowrap"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
         <div className="ew-card overflow-hidden">

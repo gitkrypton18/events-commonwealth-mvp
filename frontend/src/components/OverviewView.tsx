@@ -46,7 +46,7 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
     return () => {
       cancelled = true;
     };
-  }, [currentUser.id, state.activities.length, state.eventMeta.frozenRunId]);
+  }, [currentUser.id, state.activities, state.eventMeta.frozenRunId]);
 
   const scoped =
     currentUser.assignedFaNos.length === 0
@@ -179,10 +179,16 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
             <h2 className="font-heading text-sm font-bold text-[#0F3D2E]">
               Canonical Scope 1 / 2 / 3 Breakdown
             </h2>
-            {summary?.referenceFrozen && summary.frozenRunId && (
+            {summary?.sourceMode === "snapshot" && summary.selectedRunId ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D9F0DC] text-[#0F3D2E] border border-[#22A652]/30">
-                <Lock className="w-2.5 h-2.5" /> Baseline: {summary.frozenRunId}
+                <Lock className="w-2.5 h-2.5" /> Frozen Snapshot: {summary.selectedRunId} ({summary.runStage})
               </span>
+            ) : (
+              summary && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                  Live Working Inventory
+                </span>
+              )
             )}
           </div>
           <span className="text-[11px] text-[#526B63]">

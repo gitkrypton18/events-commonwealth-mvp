@@ -203,9 +203,44 @@ export default function Tool3Reductions({
                 <div className="text-[10px] text-[#526B63]">Reference → Revised</div>
                 <div className="font-heading font-bold text-[#0F3D2E]">{formatKg(hs.refKg)} → {formatKg(revisedKg)}</div>
               </div>
-              <div className="bg-[#D9F0DC]/60 p-3 rounded-xl border border-[#22A652]/30">
+              <div className="bg-[#D9F0DC]/60 p-3 rounded-xl border border-[#22A652]/30 space-y-1.5">
                 <div className="text-[10px] text-[#0F3D2E]">Projected Savings</div>
                 <div className="font-heading text-base font-bold text-[#22A652]">−{formatKg(savedKg)}</div>
+                {getStoredToken() && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const act = state.activities.find((a) => a.id === hs.id);
+                      if (!act) return;
+                      try {
+                        const updated = { ...act, revisedQty: Number(revisedQty.toFixed(2)) };
+                        await api.updateActivity(act.id, updated, act.version);
+                        await api.addScenario({
+                          id: `SCN-HS-${Date.now().toString().slice(-4)}`,
+                          title: `Reduce ${hs.activityName} by ${hotspotCutPct}%`,
+                          faNo: act.faNo,
+                          faName: act.faName,
+                          activityId: act.id,
+                          isoType: "Changes in consumption",
+                          baselineKg: hs.refKg,
+                          reductionPct: hotspotCutPct,
+                          owner: act.ownerName,
+                          dueDate: "2029-06-30",
+                          status: "Proposed",
+                          benchmarkNote: `Linked to ${dashSummary.frozenRunId || "live inventory"} (${hs.factorId}).`,
+                        });
+                        const revRun = await api.createTool2Run("Revised", "location", 0, "working_draft");
+                        setSaveMsg(`Saved revisedQty=${revisedQty.toFixed(1)} ${hs.unit}, scenario logged, and Revised run ${revRun.id} (${formatKg(revRun.totalKg)}) created!`);
+                        onRefreshState?.();
+                      } catch (err: unknown) {
+                        setSaveErr(err instanceof Error ? err.message : "Failed to apply intervention");
+                      }
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#0F3D2E] hover:bg-[#175742] text-white text-[10.5px] font-semibold"
+                  >
+                    Apply to Revised Plan
+                  </button>
+                )}
               </div>
             </div>
           </div>

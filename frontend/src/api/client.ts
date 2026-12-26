@@ -45,6 +45,9 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export interface DashboardSummary {
+  sourceMode?: "snapshot" | "live_working";
+  runStage?: string;
+  runPolicy?: string;
   engineVersion: string;
   referenceFrozen: boolean;
   frozenRunId: string | null;
