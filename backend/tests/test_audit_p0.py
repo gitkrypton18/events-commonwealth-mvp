@@ -18,11 +18,8 @@ def _login(email: str, password: str) -> dict[str, str]:
 def test_p0a_cross_fa_isolation_on_runs_exports_reassignment_and_register():
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
-    # Ensure baseline starts unfrozen for deterministic parity check
-    m0 = client.get("/v1/state", headers=admin).json()["eventMeta"]
-    m0["referenceFrozen"] = False
-    m0.pop("frozenRunId", None)
-    client.put("/v1/event-meta", json=m0, headers=admin)
+    # Ensure baseline starts unfrozen via dedicated audited endpoint
+    client.post("/v1/reference/unfreeze", headers=admin)
     leadership = _login("leadership@amdavad2030.local", "EwLeader@2030!")
 
     # Leadership cannot persist new runs (403)
@@ -96,11 +93,8 @@ def test_p0a_cross_fa_isolation_on_runs_exports_reassignment_and_register():
 def test_p0c_p0d_negative_qty_actual_gap_factor_link_and_freeze_lock():
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
-    # Ensure baseline starts unfrozen for deterministic parity check
-    m0 = client.get("/v1/state", headers=admin).json()["eventMeta"]
-    m0["referenceFrozen"] = False
-    m0.pop("frozenRunId", None)
-    client.put("/v1/event-meta", json=m0, headers=admin)
+    # Ensure baseline starts unfrozen via dedicated audited endpoint
+    client.post("/v1/reference/unfreeze", headers=admin)
 
     # Negative quantity rejected (422)
     aid = f"QA-NEG-{uuid.uuid4().hex[:5].upper()}"
@@ -180,11 +174,8 @@ def test_p0c_p0d_negative_qty_actual_gap_factor_link_and_freeze_lock():
 def test_p0_round2_ledger_csv_parity_audit_isolation_draft_factor_and_stages():
     admin = _login("admin@amdavad2030.local", "EwAdmin@2030!")
     catering = _login("catering@amdavad2030.local", "EwCatering@2030!")
-    # Ensure baseline starts unfrozen for deterministic parity check
-    m0 = client.get("/v1/state", headers=admin).json()["eventMeta"]
-    m0["referenceFrozen"] = False
-    m0.pop("frozenRunId", None)
-    client.put("/v1/event-meta", json=m0, headers=admin)
+    # Ensure baseline starts unfrozen via dedicated audited endpoint
+    client.post("/v1/reference/unfreeze", headers=admin)
 
     # 1. Audit log MUST NOT leak global fa_no=None entries to FA-scoped users!
     cat_audit = client.get("/v1/audit", headers=catering).json()["entries"]
@@ -285,8 +276,5 @@ def test_p0_round2_ledger_csv_parity_audit_isolation_draft_factor_and_stages():
         client.delete(f"/v1/activities/{aid_drf}", headers=admin)
         client.delete(f"/v1/tool2/factors/{fid_ok}", headers=admin)
         client.delete(f"/v1/tool2/factors/{fid_draft}", headers=admin)
-        # Unfreeze test DB flag cleanly
-        meta = client.get("/v1/state", headers=admin).json()["eventMeta"]
-        meta["referenceFrozen"] = False
-        meta.pop("frozenRunId", None)
-        client.put("/v1/event-meta", json=meta, headers=admin)
+        # Unfreeze test DB flag cleanly via dedicated endpoint
+        client.post("/v1/reference/unfreeze", headers=admin)

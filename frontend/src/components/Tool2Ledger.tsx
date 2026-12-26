@@ -56,6 +56,7 @@ export default function Tool2Ledger({
 }) {
   const [sub, setSub] = useState<Tool2Sub>("2e");
   const [stage, setStage] = useState<"Initial" | "Reference" | "Revised" | "Actual">("Reference");
+  const [runPolicy, setRunPolicy] = useState<"working_draft" | "submitted_only" | "approved_only">("working_draft");
   const [scope2Method, setScope2Method] = useState<"location" | "market">("location");
   const [reTariffPct, setReTariffPct] = useState(41); // Glasgow 2026 hotel benchmark
   const [gases, setGases] = useState(KYOTO_GASES);
@@ -172,10 +173,10 @@ export default function Tool2Ledger({
       return;
     }
     try {
-      const res = await api.createTool2Run(stage, scope2Method, reTariffPct);
+      const res = await api.createTool2Run(stage, scope2Method, reTariffPct, runPolicy);
       const list = await api.listTool2Runs();
       setRuns(list.runs);
-      setRunMsg(`Saved immutable run ${res.id} (${res.stage}, ${formatKg(res.totalKg)}) to SQLite!`);
+      setRunMsg(`Saved immutable run ${res.id} (${res.stage}, ${res.runPolicy}, ${formatKg(res.totalKg)}, ${res.gapCount} gaps, ${res.coveragePct}% coverage) to SQLite!`);
     } catch (err) {
       setRunMsg(err instanceof Error ? err.message : "Run failed");
     }
@@ -391,6 +392,16 @@ export default function Tool2Ledger({
                 {st}
               </button>
             ))}
+            <select
+              value={runPolicy}
+              onChange={(e) => setRunPolicy(e.target.value as "working_draft" | "submitted_only" | "approved_only")}
+              className="rounded-lg border border-[#DCE9E0] bg-white px-2 py-1 text-[11px] font-semibold text-[#0F3D2E]"
+              title="Run eligibility policy"
+            >
+              <option value="working_draft">Policy: Working Draft (All)</option>
+              <option value="submitted_only">Policy: Submitted + Approved</option>
+              <option value="approved_only">Policy: Approved Only</option>
+            </select>
           </div>
           <button
             onClick={() => void handleRunEngine()}

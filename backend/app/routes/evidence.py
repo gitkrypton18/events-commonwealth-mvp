@@ -124,6 +124,16 @@ def delete_evidence(
         if p.exists():
             p.unlink()
     db.delete(ev)
+    # P0-09: Removing evidence invalidates submitted/approved status (requires re-review)
+    if act.status in ("approved", "submitted"):
+        act.status = "draft"
+        d = dict(act.data or {})
+        d["status"] = "draft"
+        d["reviewNote"] = f"Evidence {evidence_id} removed — re-submission required (ISO 14064-3)."
+        act.data = d
+        act.version += 1
+        act.updated_by = user.name
+        act.updated_at = utcnow()
     db.add(AuditLog(
         actor_email=user.email,
         actor_name=user.name,

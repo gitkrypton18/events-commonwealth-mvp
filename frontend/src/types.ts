@@ -218,6 +218,7 @@ export interface EventMeta {
   activeStage: "Initial" | "Reference" | "Revised" | "Actual";
   referenceFrozen: boolean;
   referenceFrozenAt: string | null;
+  frozenRunId?: string | null;
   uncertaintyBufferPct: number;
   stakeholderSignoff?: {
     amcConsulted: boolean;

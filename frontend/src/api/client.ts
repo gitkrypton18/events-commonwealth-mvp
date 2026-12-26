@@ -44,6 +44,40 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface DashboardSummary {
+  engineVersion: string;
+  referenceFrozen: boolean;
+  frozenRunId: string | null;
+  selectedRunId: string | null;
+  totalActivities: number;
+  countableTotal: number;
+  approvedCount: number;
+  linkedFactorCount: number;
+  gapCount: number;
+  refTotalKg: number;
+  refScopeKg: Record<string, number>;
+  actualReadyCount: number;
+  actualAwaitingCount: number;
+  actualCoveragePct: number;
+  comparableRefKg: number;
+  comparableActualKg: number;
+  comparableVarianceKg: number;
+  comparableVariancePct: number | null;
+  topHotspots: Array<{
+    id: string;
+    faNo: number;
+    activityName: string;
+    scope: string;
+    unit: string;
+    referenceQty: number;
+    actualQty: number | null;
+    factor: number;
+    factorId: string;
+    sharePct: number;
+    refKg: number;
+  }>;
+}
+
 export interface AdminUserRow extends DemoUser {
   isActive: boolean;
   designation: string;
@@ -249,17 +283,29 @@ export const api = {
         kgCO2e: number | null;
       }>;
     }>(`/v1/tool2/runs/${encodeURIComponent(runId)}`),
-  createTool2Run: (stage: string, scope2Method: "location" | "market", reTariffPct: number) =>
+  createTool2Run: (
+    stage: string,
+    scope2Method: "location" | "market",
+    reTariffPct: number,
+    runPolicy: "working_draft" | "submitted_only" | "approved_only" = "working_draft"
+  ) =>
     apiFetch<{
       id: string;
       stage: string;
+      runPolicy: string;
       totalKg: number;
       bufferKg: number;
+      gapCount: number;
+      coveragePct: number;
       createdAt: string;
     }>("/v1/tool2/runs", {
       method: "POST",
-      body: JSON.stringify({ stage, scope2Method, reTariffPct }),
+      body: JSON.stringify({ stage, scope2Method, reTariffPct, runPolicy }),
     }),
+  getDashboardSummary: (runId?: string) =>
+    apiFetch<DashboardSummary>(
+      runId ? `/v1/tool2/dashboard-summary?run_id=${encodeURIComponent(runId)}` : "/v1/tool2/dashboard-summary"
+    ),
   commitTool2Csv: (csvText: string, field: "actualQty" | "referenceQty") =>
     apiFetch<{
       committed: Array<{ line: number; id: string; qty: number; unit: string }>;

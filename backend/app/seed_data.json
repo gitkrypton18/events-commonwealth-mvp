@@ -61,7 +61,10 @@
         "qaQcChecks": "Verify ingredient mass excludes packaging & embedded cooking energy",
         "lastUpdated": "2026-12-25",
         "changeNote": "Initial synthetic demo baseline from Prototype Proposal p.12"
-      }
+      },
+      "factorId": "EF-DEMO-FOOD-01",
+      "initialQty": 110.0,
+      "revisedQty": 92.0
     },
     {
       "id": "ACT-CAT-02",
@@ -111,7 +114,10 @@
         "qaQcChecks": "Reconcile opening + purchased − closing LPG cylinders",
         "lastUpdated": "2026-12-25",
         "changeNote": "Separated from purchased meal factor per Prototype Proposal p.12"
-      }
+      },
+      "factorId": "EF-DEMO-LPG-01",
+      "initialQty": 11.0,
+      "revisedQty": 9.2
     },
     {
       "id": "ACT-CAT-03",
@@ -161,7 +167,10 @@
         "qaQcChecks": "Parent-child deduplication check enforced",
         "lastUpdated": "2026-12-25",
         "changeNote": "Verified synthetic row"
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 22.0,
+      "revisedQty": 18.4
     },
     {
       "id": "ACT-CAT-04",
@@ -202,7 +211,10 @@
         "qaQcChecks": "Cross-check against rated kW × duty cycle",
         "lastUpdated": "2026-12-25",
         "changeNote": "Demo baseline seeded"
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 33.0,
+      "revisedQty": 27.6
     },
     {
       "id": "ACT-CAT-05",
@@ -252,7 +264,10 @@
         "qaQcChecks": "Never apply GWP twice; keep gas species separate (ISO 14064-1)",
         "lastUpdated": "2026-12-25",
         "changeNote": "Demo seed — high materiality for Ahmedabad October climate"
-      }
+      },
+      "factorId": "EF-DEMO-REF-01",
+      "initialQty": 0.11,
+      "revisedQty": 0.09
     },
     {
       "id": "ACT-OFF-01",
@@ -302,7 +317,10 @@
         "qaQcChecks": "Verify remaining 60% is excluded & never double-counted",
         "lastUpdated": "2026-12-25",
         "changeNote": "Matches Prototype Proposal p.14 worked example (2,800 kg ref / 2,520 kg actual)"
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 11000.0,
+      "revisedQty": 9200.0
     },
     {
       "id": "ACT-OFF-02",
@@ -352,7 +370,10 @@
         "qaQcChecks": "Reconcile fuel stock opening/closing with invoices",
         "lastUpdated": "2026-12-25",
         "changeNote": "Matches Prototype Proposal p.14 worked example (1,350 kg ref / 1,215 kg actual)"
-      }
+      },
+      "factorId": "EF-DEMO-DSL-01",
+      "initialQty": 550.0,
+      "revisedQty": 460.0
     },
     {
       "id": "ACT-OFF-03",
@@ -402,7 +423,10 @@
         "qaQcChecks": "Deduplicate staff serving multiple FAs against FA 40 master count",
         "lastUpdated": "2026-12-25",
         "changeNote": "Matches Prototype Proposal p.14 worked example (500 kg ref / 600 kg actual)"
-      }
+      },
+      "factorId": "EF-DEMO-COM-01",
+      "initialQty": 11000.0,
+      "revisedQty": 9200.0
     },
     {
       "id": "ACT-OFF-04",
@@ -451,7 +475,10 @@
         "qaQcChecks": "Confirm tenant meter separation holds",
         "lastUpdated": "2026-12-25",
         "changeNote": "Preserved exclusion record per Tool 1 rules"
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 0.0,
+      "revisedQty": 0.0
     },
     {
       "id": "ACT-ACC-01",
@@ -501,7 +528,10 @@
         "qaQcChecks": "Confirm hotel energy is NOT also added under ACT-ACC-02",
         "lastUpdated": "2026-12-25",
         "changeNote": "Pending final hotel list & renewable tariff survey"
-      }
+      },
+      "factorId": "EF-DEMO-HTL-01",
+      "initialQty": 1320.0,
+      "revisedQty": 1104.0
     },
     {
       "id": "ACT-ACC-02",
@@ -542,7 +572,9 @@
         "qaQcChecks": "Flag unresolved until factor version is pinned",
         "lastUpdated": "2026-12-25",
         "changeNote": "Intentionally unresolved to demonstrate Tool 1 data-gap guard"
-      }
+      },
+      "initialQty": 4400.0,
+      "revisedQty": 3680.0
     },
     {
       "id": "ACT-ACC-03",
@@ -586,7 +618,9 @@
         "qaQcChecks": "Locked to 0% inside FA 01 ledger roll-up",
         "lastUpdated": "2026-12-25",
         "changeNote": "Linked straight from Excel Register row FA01-1.2"
-      }
+      },
+      "initialQty": 0.0,
+      "revisedQty": 0.0
     },
     {
       "id": "ACT-WST-01",
@@ -648,7 +682,10 @@
             "note": "Created FA 11 waste service tab for partner login demo"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-WST-01",
+      "initialQty": 132.0,
+      "revisedQty": 110.4
     },
     {
       "id": "ACT-LOG-01",
@@ -710,7 +747,10 @@
             "note": "Created FA 22 freight service tab for partner login demo"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-FRT-01",
+      "initialQty": 19800.0,
+      "revisedQty": 16560.0
     },
     {
       "id": "ACT-FA04-01",
@@ -757,7 +797,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-FLEET-18",
+      "initialQty": 13200.0,
+      "revisedQty": 11040.0
     },
     {
       "id": "ACT-FA04-02",
@@ -804,7 +847,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-TRV-15",
+      "initialQty": 93500.0,
+      "revisedQty": 78200.0
     },
     {
       "id": "ACT-FA06-01",
@@ -851,7 +897,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-MAT-22",
+      "initialQty": 2640.0,
+      "revisedQty": 2208.0
     },
     {
       "id": "ACT-FA06-02",
@@ -898,7 +947,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-MAT-11",
+      "initialQty": 1650.0,
+      "revisedQty": 1380.0
     },
     {
       "id": "ACT-FA07-01",
@@ -945,7 +997,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 19800.0,
+      "revisedQty": 16560.0
     },
     {
       "id": "ACT-FA07-02",
@@ -992,7 +1047,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-EQP-45",
+      "initialQty": 132.0,
+      "revisedQty": 110.4
     },
     {
       "id": "ACT-FA09-01",
@@ -1039,7 +1097,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-MAT-18",
+      "initialQty": 4950.0,
+      "revisedQty": 4140.0
     },
     {
       "id": "ACT-FA09-02",
@@ -1086,7 +1147,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 15400.0,
+      "revisedQty": 12880.0
     },
     {
       "id": "ACT-FA10-01",
@@ -1133,7 +1197,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 10450.0,
+      "revisedQty": 8740.0
     },
     {
       "id": "ACT-FA10-02",
@@ -1180,7 +1247,9 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "initialQty": 11.0,
+      "revisedQty": 9.2
     },
     {
       "id": "ACT-FA18-01",
@@ -1227,7 +1296,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 35200.0,
+      "revisedQty": 29440.0
     },
     {
       "id": "ACT-FA18-02",
@@ -1274,7 +1346,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-INF-420",
+      "initialQty": 132.0,
+      "revisedQty": 110.4
     },
     {
       "id": "ACT-FA19-01",
@@ -1321,7 +1396,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-FLEET-21",
+      "initialQty": 4950.0,
+      "revisedQty": 4140.0
     },
     {
       "id": "ACT-FA19-02",
@@ -1368,7 +1446,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-COM-01",
+      "initialQty": 30800.0,
+      "revisedQty": 25760.0
     },
     {
       "id": "ACT-FA24-01",
@@ -1415,7 +1496,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-MAT-45",
+      "initialQty": 3520.0,
+      "revisedQty": 2944.0
     },
     {
       "id": "ACT-FA24-02",
@@ -1462,7 +1546,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-MAT-19",
+      "initialQty": 715.0,
+      "revisedQty": 598.0
     },
     {
       "id": "ACT-FA27-01",
@@ -1509,7 +1596,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-EQP-22",
+      "initialQty": 495.0,
+      "revisedQty": 414.0
     },
     {
       "id": "ACT-FA27-02",
@@ -1556,7 +1646,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-SPEND-01",
+      "initialQty": 27.5,
+      "revisedQty": 23.0
     },
     {
       "id": "ACT-FA31-01",
@@ -1603,7 +1696,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-TRV-08",
+      "initialQty": 198000.0,
+      "revisedQty": 165600.0
     },
     {
       "id": "ACT-FA31-02",
@@ -1650,7 +1746,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-HTL-01",
+      "initialQty": 4950.0,
+      "revisedQty": 4140.0
     },
     {
       "id": "ACT-FA33-01",
@@ -1697,7 +1796,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-EQP-18",
+      "initialQty": 418.0,
+      "revisedQty": 349.6
     },
     {
       "id": "ACT-FA33-02",
@@ -1744,7 +1846,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 16500.0,
+      "revisedQty": 13800.0
     },
     {
       "id": "ACT-FA35-01",
@@ -1791,7 +1896,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-EQP-140",
+      "initialQty": 231.0,
+      "revisedQty": 193.2
     },
     {
       "id": "ACT-FA35-02",
@@ -1838,7 +1946,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 9350.0,
+      "revisedQty": 7820.0
     },
     {
       "id": "ACT-FA38-01",
@@ -1885,7 +1996,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-FLEET-16",
+      "initialQty": 46200.0,
+      "revisedQty": 38640.0
     },
     {
       "id": "ACT-FA38-02",
@@ -1932,7 +2046,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-TRV-04",
+      "initialQty": 71500.0,
+      "revisedQty": 59800.0
     },
     {
       "id": "ACT-FA39-01",
@@ -1979,7 +2096,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-GRID-01",
+      "initialQty": 68200.0,
+      "revisedQty": 57040.0
     },
     {
       "id": "ACT-FA39-02",
@@ -2026,7 +2146,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-INF-450",
+      "initialQty": 93.5,
+      "revisedQty": 78.2
     },
     {
       "id": "ACT-FA40-01",
@@ -2073,7 +2196,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-COM-01",
+      "initialQty": 59400.0,
+      "revisedQty": 49680.0
     },
     {
       "id": "ACT-FA40-02",
@@ -2120,7 +2246,10 @@
             "note": "Initial lean FA workspace mapping"
           }
         ]
-      }
+      },
+      "factorId": "EF-DEMO-EQP-62",
+      "initialQty": 3850.0,
+      "revisedQty": 3220.0
     }
   ],
   "scenarios": [

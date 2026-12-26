@@ -226,9 +226,16 @@ def update_activity(
         new_bd != act.boundary_decision
         or rec.get("attributionSharePct") != old_data.get("attributionSharePct")
         or act.scope != old_data.get("scope")
+        or rec.get("iocCategoryId") != old_data.get("iocCategoryId")
+        or rec.get("ghgCategoryCode") != old_data.get("ghgCategoryCode")
+        or rec.get("initialQty") != old_data.get("initialQty")
         or rec.get("referenceQty") != old_data.get("referenceQty")
+        or rec.get("revisedQty") != old_data.get("revisedQty")
         or rec.get("actualQty") != old_data.get("actualQty")
+        or rec.get("factorId") != old_data.get("factorId")
         or rec.get("demoFactorKgPerUnit") != old_data.get("demoFactorKgPerUnit")
+        or rec.get("unit") != old_data.get("unit")
+        or rec.get("reportingPeriod") != old_data.get("reportingPeriod")
     )
     act.boundary_decision = new_bd
     act.owner_name = str(rec.get("ownerName") or act.owner_name).strip()
@@ -418,11 +425,22 @@ def upsert_checklist(
 def update_event_meta(body: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     assert_admin(user)
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+    # P0-13: Protect baseline freeze fields — must go through dedicated POST /v1/reference/freeze!
+    protected_keys = ("referenceFrozen", "frozenRunId", "referenceFrozenAt", "referenceFrozenBy")
+    clean = dict(body)
     if not meta:
-        meta = EventMeta(id="amdavad-2030", data=body, version=1, updated_at=utcnow())
+        for k in protected_keys:
+            clean.pop(k, None)
+        meta = EventMeta(id="amdavad-2030", data=clean, version=1, updated_at=utcnow())
         db.add(meta)
     else:
-        meta.data = body
+        existing = dict(meta.data or {})
+        for k in protected_keys:
+            if k in existing:
+                clean[k] = existing[k]
+            else:
+                clean.pop(k, None)
+        meta.data = clean
         meta.version += 1
         meta.updated_at = utcnow()
     db.add(AuditLog(
@@ -480,6 +498,31 @@ def freeze_reference(
     ))
     db.commit()
     return {"eventMeta": meta.data, "version": meta.version, "frozenRunId": run_summary["id"], "totalKg": run_summary["totalKg"]}
+
+
+@router.post("/reference/unfreeze")
+def unfreeze_reference(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Explicit admin-only unfreeze with mandatory audit log (cannot be bypassed via PUT /v1/event-meta)."""
+    assert_admin(user)
+    meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+    if not meta:
+        raise HTTPException(status_code=404, detail="Event meta not found.")
+    data = dict(meta.data or {})
+    prev_id = data.pop("frozenRunId", None)
+    data["referenceFrozen"] = False
+    meta.data = data
+    meta.version += 1
+    meta.updated_at = utcnow()
+    db.add(AuditLog(
+        actor_email=user.email,
+        actor_name=user.name,
+        fa_no=None,
+        action="REFERENCE_UNFROZEN",
+        target=str(prev_id or "amdavad-2030"),
+        detail="Admin explicitly unfroze baseline for revision.",
+    ))
+    db.commit()
+    return {"eventMeta": meta.data, "version": meta.version}
 
 
 @router.post("/scenarios", status_code=status.HTTP_201_CREATED)

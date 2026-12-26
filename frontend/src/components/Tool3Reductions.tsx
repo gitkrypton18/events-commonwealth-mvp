@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Lock, Plus, Save, ShieldCheck, Sliders, Trash2, TrendingDown } from "lucide-react";
-import { api, getStoredToken } from "../api/client";
+import { api, DashboardSummary, getStoredToken } from "../api/client";
 import { GAMES_BENCHMARKS } from "../data/demoSeed";
 import { AppState, DemoUser, ReductionScenario } from "../types";
 import { calcReferenceKg, formatKg } from "../utils/calculations";
@@ -30,6 +30,9 @@ export default function Tool3Reductions({
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dashSummary, setDashSummary] = useState<DashboardSummary | null>(null);
+  const [selectedHotspotId, setSelectedHotspotId] = useState<string>("");
+  const [hotspotCutPct, setHotspotCutPct] = useState<number>(20);
 
   const canSaveConfig = currentUser ? canReview(currentUser) : false;
 
@@ -53,6 +56,16 @@ export default function Tool3Reductions({
       .catch(() => {
         // Offline fallback keeps defaults
       });
+    api
+      .getDashboardSummary()
+      .then((s) => {
+        if (cancelled) return;
+        setDashSummary(s);
+        if (s.topHotspots.length > 0 && !selectedHotspotId) {
+          setSelectedHotspotId(s.topHotspots[0].id);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -147,6 +160,57 @@ export default function Tool3Reductions({
           </div>
         </div>
       </div>
+
+      {/* Canonical Inventory-Linked Hotspot Reduction Modeler */}
+      {dashSummary && dashSummary.topHotspots.length > 0 && (() => {
+        const hs = dashSummary.topHotspots.find((h) => h.id === selectedHotspotId) || dashSummary.topHotspots[0];
+        const revisedQty = hs.referenceQty * (1 - hotspotCutPct / 100);
+        const savedKg = hs.refKg * (hotspotCutPct / 100);
+        const revisedKg = hs.refKg - savedKg;
+        return (
+          <div className="ew-card p-5 space-y-3 border-[#22A652]/40 bg-[#F8FBF6]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-heading text-base font-bold text-[#0F3D2E]">
+                  Inventory-Linked Hotspot Intervention (Canonical Backend Data)
+                </h2>
+                <p className="text-xs text-[#526B63]">
+                  Linked directly to SQLite Reference activities &amp; approved <code>factorId</code> versions ({dashSummary.frozenRunId || "Live Unfrozen"}).
+                </p>
+              </div>
+              <select
+                value={hs.id}
+                onChange={(e) => setSelectedHotspotId(e.target.value)}
+                className="rounded-lg border border-[#DCE9E0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F3D2E]"
+              >
+                {dashSummary.topHotspots.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    FA {String(h.faNo).padStart(2, "0")} · {h.activityName} ({formatKg(h.refKg)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs items-center">
+              <div className="md:col-span-2 space-y-1">
+                <div className="flex justify-between font-semibold">
+                  <span>Quantity Reduction Target</span>
+                  <span className="text-[#22A652]">−{hotspotCutPct}% ({hs.referenceQty} → {revisedQty.toFixed(1)} {hs.unit})</span>
+                </div>
+                <input type="range" min={0} max={80} value={hotspotCutPct} onChange={(e) => setHotspotCutPct(Number(e.target.value))} className="w-full accent-[#22A652]" />
+                <div className="text-[10px] text-[#526B63]">Factor: {hs.factorId} ({hs.factor} kg/{hs.unit}) · Share: {hs.sharePct}%</div>
+              </div>
+              <div className="bg-white p-3 rounded-xl border border-[#DCE9E0]">
+                <div className="text-[10px] text-[#526B63]">Reference → Revised</div>
+                <div className="font-heading font-bold text-[#0F3D2E]">{formatKg(hs.refKg)} → {formatKg(revisedKg)}</div>
+              </div>
+              <div className="bg-[#D9F0DC]/60 p-3 rounded-xl border border-[#22A652]/30">
+                <div className="text-[10px] text-[#0F3D2E]">Projected Savings</div>
+                <div className="font-heading text-base font-bold text-[#22A652]">−{formatKg(savedKg)}</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Interactive Sliders */}
       <div className="ew-card p-5 space-y-4">

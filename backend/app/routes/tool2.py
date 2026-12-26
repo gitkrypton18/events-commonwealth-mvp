@@ -50,10 +50,13 @@ def _is_countable(a: Activity) -> bool:
     return a.boundary_decision in ("full", "partial") and not bool(d.get("isSharedReference"))
 
 
+APPROVED_FACTOR_STATUSES = {"approved", "approved (demo)"}
+
+
 def resolve_activity_factor(d: dict, ef_map: dict[str, EmissionFactor]) -> tuple[Decimal | None, str | None, str]:
     """Single canonical factor resolver shared by Tool 2 engine AND Tool 5 exports.
     Returns (factor_decimal_or_none, gap_reason_or_none, factor_id_label).
-    Rejects Draft factors and unit mismatches against the linked registry factor.
+    Enforces STRICT approved-status allowlist and matching unit against the linked registry factor.
     """
     ef_id = str(d.get("factorId") or "").strip()
     act_unit = str(d.get("unit") or "").strip().lower()
@@ -62,8 +65,8 @@ def resolve_activity_factor(d: dict, ef_map: dict[str, EmissionFactor]) -> tuple
         if not ef_row:
             return None, f"Linked factor '{ef_id}' not found in registry", ef_id
         ef_status = str(ef_row.status or "").strip().lower()
-        if ef_status in ("draft", "retired"):
-            return None, f"Linked factor '{ef_id}' is {ef_row.status} (not active/approved)", ef_id
+        if ef_status not in APPROVED_FACTOR_STATUSES:
+            return None, f"Linked factor '{ef_id}' status '{ef_row.status}' is not in approved allowlist", ef_id
         ef_unit = str(ef_row.unit or "").strip().lower()
         if act_unit and ef_unit and act_unit != ef_unit:
             return None, f"Unit mismatch: activity '{act_unit}' vs factor '{ef_unit}'", ef_id
@@ -192,6 +195,7 @@ class RunRequest(BaseModel):
     stage: str = "Reference"  # Initial | Reference | Revised | Actual
     scope2Method: str = "location"  # location | market
     reTariffPct: float = 0.0
+    runPolicy: str = "working_draft"  # working_draft | submitted_only | approved_only
 
 
 @router.post("/runs")
@@ -203,6 +207,8 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         raise HTTPException(status_code=422, detail="Invalid lifecycle stage.")
     if body.scope2Method not in ("location", "market"):
         raise HTTPException(status_code=422, detail="scope2Method must be 'location' or 'market'.")
+    if body.runPolicy not in ("working_draft", "submitted_only", "approved_only"):
+        raise HTTPException(status_code=422, detail="Invalid runPolicy.")
 
     meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
     buffer_pct = _d((meta.data or {}).get("uncertaintyBufferPct", 30)) if meta else _d(30)
@@ -217,20 +223,46 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
     scope_totals = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
     dq_counts = {"High": 0, "Medium": 0, "Low": 0}
     results = []
+    gap_count = 0
+    countable_total = 0
     re_factor = Decimal("1") - (_d(max(0, min(100, body.reTariffPct))) / Decimal("100"))
 
     for a in acts:
         d = a.data or {}
         if not _is_countable(a):
             continue
+        countable_total += 1
+        # P0-07: Enforce runPolicy eligibility gate
+        if body.runPolicy == "approved_only" and a.status != "approved":
+            gap_count += 1
+            results.append({
+                "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                "reason": f"Excluded by approved_only policy (activity status: {a.status})",
+                "kgCO2e": None,
+            })
+            continue
+        if body.runPolicy == "submitted_only" and a.status not in ("submitted", "approved"):
+            gap_count += 1
+            results.append({
+                "id": a.id, "faNo": a.fa_no, "activityName": d.get("activityName", a.id),
+                "scope": a.scope, "status": "GAP", "activityStatus": a.status,
+                "reason": f"Excluded by submitted_only policy (activity status: {a.status})",
+                "kgCO2e": None,
+            })
+            continue
+
         factor, gap_reason, used_factor_id = resolve_activity_factor(d, ef_map)
         if factor is None:
+            gap_count += 1
             results.append({
                 "id": a.id,
                 "faNo": a.fa_no,
                 "activityName": d.get("activityName", a.id),
                 "scope": a.scope,
                 "status": "GAP",
+                "activityStatus": a.status,
+                "factorId": used_factor_id,
                 "reason": gap_reason or "Missing approved factor",
                 "kgCO2e": None,
             })
@@ -239,12 +271,15 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         # P0-C: Distinct lifecycle stages — NEVER silently substitute referenceQty for Actual!
         if body.stage == "Actual":
             if d.get("actualQty") is None:
+                gap_count += 1
                 results.append({
                     "id": a.id,
                     "faNo": a.fa_no,
                     "activityName": d.get("activityName", a.id),
                     "scope": a.scope,
                     "status": "GAP",
+                    "activityStatus": a.status,
+                    "factorId": used_factor_id,
                     "reason": "Missing actualQty — reference estimate not substituted",
                     "kgCO2e": None,
                 })
@@ -273,19 +308,35 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         if dq in dq_counts:
             dq_counts[dq] += 1
 
+        ef_ver = ef_map[used_factor_id].version if used_factor_id in ef_map else None
         results.append({
             "id": a.id,
             "faNo": a.fa_no,
             "activityName": d.get("activityName", a.id),
             "scope": a.scope,
+            "iocCategoryId": d.get("iocCategoryId", ""),
+            "ghgCategoryCode": d.get("ghgCategoryCode", ""),
+            "activityStatus": a.status,
             "qty": float(qty),
             "unit": d.get("unit", ""),
             "factor": float(factor),
+            "factorId": used_factor_id,
+            "factorVersion": ef_ver,
             "sharePct": float(share * Decimal("100")),
             "status": "OK",
             "kgCO2e": kg_r,
         })
 
+    dq_meta = {
+        **dq_counts,
+        "_meta": {
+            "runPolicy": body.runPolicy,
+            "countableTotal": countable_total,
+            "okCount": countable_total - gap_count,
+            "gapCount": gap_count,
+            "coveragePct": round(((countable_total - gap_count) / countable_total * 100.0), 1) if countable_total else 0.0,
+        },
+    }
     buffer_kg = total_kg * (Decimal("1") + buffer_pct / Decimal("100"))
     run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
     run = InventoryRun(
@@ -298,7 +349,7 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         buffer_pct=float(buffer_pct),
         buffer_kg=_round2(buffer_kg),
         scope_totals={k: _round2(v) for k, v in scope_totals.items()},
-        dq_summary=dq_counts,
+        dq_summary=dq_meta,
         results=results,
         created_by=user.name,
         created_at=utcnow(),
@@ -310,13 +361,14 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         fa_no=None,
         action="INVENTORY_RUN_CREATED",
         target=run_id,
-        detail=f"{body.stage} ({body.scope2Method}) = {_round2(total_kg)} kg CO2e ({len(results)} lines)",
+        detail=f"{body.stage} ({body.scope2Method}, {body.runPolicy}) = {_round2(total_kg)} kg CO2e ({len(results)} lines, {gap_count} gaps)",
     ))
     db.commit()
     return {
         "id": run.id,
         "stage": run.stage,
         "scope2Method": run.scope2_method,
+        "runPolicy": body.runPolicy,
         "reTariffPct": run.re_tariff_pct,
         "engineVersion": run.engine_version,
         "totalKg": run.total_kg,
@@ -327,6 +379,88 @@ def create_inventory_run(body: RunRequest, user: User = Depends(get_current_user
         "createdBy": run.created_by,
         "createdAt": run.created_at.strftime("%Y-%m-%d %H:%M"),
         "lineCount": len(run.results),
+        "gapCount": gap_count,
+        "coveragePct": dq_meta["_meta"]["coveragePct"],
+    }
+
+
+@router.get("/dashboard-summary")
+def get_dashboard_summary(run_id: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Canonical single-source-of-truth summary for Overview Dashboard, Tool 3 hotspots & Tool 5."""
+    meta = db.query(EventMeta).filter(EventMeta.id == "amdavad-2030").first()
+    meta_data = (meta.data or {}) if meta else {}
+    ef_map = {f.id: f for f in db.query(EmissionFactor).all()}
+    all_acts = db.query(Activity).order_by(Activity.fa_no.asc(), Activity.id.asc()).all()
+    acts = [a for a in all_acts if can_read_fa(user, a.fa_no)]
+
+    # Compute comparable-basis Reference vs Actuals coverage (NEVER compare full ref vs partial actual!)
+    countable = [a for a in acts if _is_countable(a)]
+    ref_scope = {"Scope 1": Decimal("0"), "Scope 2": Decimal("0"), "Scope 3": Decimal("0")}
+    ref_total = Decimal("0")
+    comp_ref = Decimal("0")
+    comp_act = Decimal("0")
+    actual_ready = 0
+    gap_count = 0
+    linked_factor_count = 0
+    hotspots = []
+
+    for a in countable:
+        d = a.data or {}
+        if str(d.get("factorId") or "").strip():
+            linked_factor_count += 1
+        fac, _gap, used_id = resolve_activity_factor(d, ef_map)
+        if fac is None:
+            gap_count += 1
+            continue
+        share = _d(d.get("attributionSharePct", 100)) / Decimal("100")
+        r_kg = _d(d.get("referenceQty") or 0) * fac * share
+        ref_total += r_kg
+        if a.scope in ref_scope:
+            ref_scope[a.scope] += r_kg
+        hotspots.append({
+            "id": a.id,
+            "faNo": a.fa_no,
+            "activityName": d.get("activityName", a.id),
+            "scope": a.scope,
+            "unit": d.get("unit", ""),
+            "referenceQty": float(d.get("referenceQty") or 0),
+            "actualQty": d.get("actualQty"),
+            "factor": float(fac),
+            "factorId": used_id,
+            "sharePct": float(share * Decimal("100")),
+            "refKg": _round2(r_kg),
+        })
+        if d.get("actualQty") is not None:
+            actual_ready += 1
+            a_kg = _d(d.get("actualQty")) * fac * share
+            comp_ref += r_kg
+            comp_act += a_kg
+
+    hotspots.sort(key=lambda x: x["refKg"], reverse=True)
+    coverage_pct = round((actual_ready / len(countable) * 100.0), 1) if countable else 0.0
+    comparable_var_kg = _round2(comp_act - comp_ref)
+    comparable_var_pct = round((float(comp_act - comp_ref) / float(comp_ref) * 100.0), 1) if comp_ref > 0 else None
+
+    return {
+        "engineVersion": ENGINE_VERSION,
+        "referenceFrozen": bool(meta_data.get("referenceFrozen")),
+        "frozenRunId": meta_data.get("frozenRunId"),
+        "selectedRunId": run_id or meta_data.get("frozenRunId") or None,
+        "totalActivities": len(acts),
+        "countableTotal": len(countable),
+        "approvedCount": sum(1 for a in acts if a.status == "approved"),
+        "linkedFactorCount": linked_factor_count,
+        "gapCount": gap_count,
+        "refTotalKg": _round2(ref_total),
+        "refScopeKg": {k: _round2(v) for k, v in ref_scope.items()},
+        "actualReadyCount": actual_ready,
+        "actualAwaitingCount": len(countable) - actual_ready,
+        "actualCoveragePct": coverage_pct,
+        "comparableRefKg": _round2(comp_ref),
+        "comparableActualKg": _round2(comp_act),
+        "comparableVarianceKg": comparable_var_kg,
+        "comparableVariancePct": comparable_var_pct,
+        "topHotspots": hotspots[:10],
     }
 
 

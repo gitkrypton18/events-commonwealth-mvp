@@ -1,14 +1,17 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Database,
   FileCheck2,
   Flame,
+  Lock,
   ShieldCheck,
   TrendingDown,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { api, DashboardSummary, getStoredToken } from "../api/client";
 import { GAMES_BENCHMARKS } from "../data/demoSeed";
 import { AppState, DemoUser, ToolKey } from "../types";
 import {
@@ -26,16 +29,42 @@ interface OverviewProps {
 }
 
 export default function OverviewView({ state, currentUser, onNavigate }: OverviewProps) {
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+
+  useEffect(() => {
+    if (!getStoredToken()) {
+      setSummary(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getDashboardSummary()
+      .then((res) => {
+        if (!cancelled) setSummary(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.id, state.activities.length, state.eventMeta.frozenRunId]);
+
   const scoped =
     currentUser.assignedFaNos.length === 0
       ? state.activities
       : state.activities.filter((a) => currentUser.assignedFaNos.includes(a.faNo));
 
-  const scopeSummary = summarizeByScope(scoped);
-  const totalRefKg = scoped.reduce((s, a) => s + calcReferenceKg(a), 0);
-  const gapCount = scoped.filter(isUnresolvedOrMissingFactor).length;
-  const approvedCount = scoped.filter((a) => a.status === "approved").length;
-  const countableCount = scoped.filter(isCountable).length;
+  const fallbackScopes = summarizeByScope(scoped);
+  const scopeSummary = summary
+    ? (["Scope 1", "Scope 2", "Scope 3"] as const).map((sc) => ({
+        scope: sc,
+        refKg: summary.refScopeKg[sc] || 0,
+        count: fallbackScopes.find((x) => x.scope === sc)?.count || 0,
+      }))
+    : fallbackScopes;
+  const totalRefKg = summary ? summary.refTotalKg : scoped.reduce((s, a) => s + calcReferenceKg(a), 0);
+  const gapCount = summary ? summary.gapCount : scoped.filter(isUnresolvedOrMissingFactor).length;
+  const approvedCount = summary ? summary.approvedCount : scoped.filter((a) => a.status === "approved").length;
+  const countableCount = summary ? summary.countableTotal : scoped.filter(isCountable).length;
   const approvedScenarios = state.scenarios.filter(
     (s) => s.status === "Approved" || s.status === "In Progress" || s.status === "Completed"
   ).length;
@@ -145,11 +174,22 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
 
       {/* Live Scope 1 / 2 / 3 Breakdown */}
       <div className="ew-card p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-heading text-sm font-bold text-[#0F3D2E]">
-            Live Scope 1 / 2 / 3 Breakdown
-          </h2>
-          <span className="text-[11px] text-[#526B63]">Calculated from SQLite ledger</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="font-heading text-sm font-bold text-[#0F3D2E]">
+              Canonical Scope 1 / 2 / 3 Breakdown
+            </h2>
+            {summary?.referenceFrozen && summary.frozenRunId && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D9F0DC] text-[#0F3D2E] border border-[#22A652]/30">
+                <Lock className="w-2.5 h-2.5" /> Baseline: {summary.frozenRunId}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-[#526B63]">
+            {summary
+              ? `Backend engine (${summary.engineVersion}) · ${summary.linkedFactorCount}/${summary.countableTotal} factor-linked`
+              : "Offline preview"}
+          </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {scopeSummary.map((s) => {
@@ -170,6 +210,42 @@ export default function OverviewView({ state, currentUser, onNavigate }: Overvie
           })}
         </div>
       </div>
+
+      {/* Comparable Actuals Coverage Guardrail (prevents misleading 96.5% reduction claims!) */}
+      {summary && (
+        <div className={`ew-card p-4 border-l-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs ${summary.actualCoveragePct < 100 ? "border-l-amber-500 bg-amber-50/40" : "border-l-[#22A652] bg-[#D9F0DC]/25"}`}>
+          <div className="flex items-start gap-2">
+            <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${summary.actualCoveragePct < 100 ? "text-amber-600" : "text-[#22A652]"}`} />
+            <div>
+              <div className="font-heading font-bold text-[#0F3D2E]">
+                Actual Data Coverage: {summary.actualCoveragePct.toFixed(1)}% ({summary.actualReadyCount} of {summary.countableTotal} countable sources reported)
+              </div>
+              <div className="text-[#526B63] mt-0.5">
+                {summary.actualCoveragePct < 100
+                  ? `${summary.actualAwaitingCount} source(s) still awaiting actuals. Missing actuals are NOT zero emissions — compare only on the ${summary.actualReadyCount} matched records below.`
+                  : "All countable sources have reported actual quantities."}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-3 shrink-0 text-[11px]">
+            <div className="bg-white rounded-lg border border-[#DCE9E0] px-3 py-1.5">
+              <div className="text-[#526B63]">Comparable Ref</div>
+              <div className="font-heading font-bold text-[#0F3D2E]">{formatKg(summary.comparableRefKg)}</div>
+            </div>
+            <div className="bg-white rounded-lg border border-[#DCE9E0] px-3 py-1.5">
+              <div className="text-[#526B63]">Comparable Actual</div>
+              <div className="font-heading font-bold text-[#0F3D2E]">{formatKg(summary.comparableActualKg)}</div>
+            </div>
+            <div className="bg-white rounded-lg border border-[#DCE9E0] px-3 py-1.5">
+              <div className="text-[#526B63]">Matched Variance</div>
+              <div className={`font-heading font-bold ${summary.comparableVarianceKg <= 0 ? "text-[#22A652]" : "text-rose-600"}`}>
+                {summary.comparableVarianceKg > 0 ? "+" : ""}{formatKg(summary.comparableVarianceKg)}
+                {summary.comparableVariancePct !== null ? ` (${summary.comparableVariancePct > 0 ? "+" : ""}${summary.comparableVariancePct}%)` : ""}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Clean 5-Step Tool Shortcuts */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">

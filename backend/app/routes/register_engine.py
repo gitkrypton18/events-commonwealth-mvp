@@ -19,6 +19,33 @@ router = APIRouter(prefix="/v1/register", tags=["register-engine"])
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
+# Explicit crosswalk separating GHG Protocol Category Codes (23) from IOC Table 7 Categories (29)
+GHG_TO_IOC_CROSSWALK = {
+    "1.1": "1.5",   # Stationary combustion -> Venue / Event Energy
+    "1.2": "1.15",  # Mobile combustion -> Organizer / Games Fleet
+    "1.3": "1.19",  # Process emissions -> Other / Process ops
+    "1.4": "1.5",   # Fugitive emissions -> Venue / HVAC / Cold-chain
+    "2.1": "1.5",   # Purchased electricity -> Venue / Event Energy
+    "2.2": "1.5",   # Purchased steam -> Venue Energy
+    "2.3": "1.5",   # Purchased heating -> Venue Energy
+    "2.4": "1.5",   # Purchased cooling -> Venue Energy
+    "3.1": "1.19",  # Cat 1 Purchased goods & services (refined by FA below)
+    "3.2": "2.1",   # Cat 2 Capital goods -> Permanent Infra / Assets
+    "3.3": "1.5",   # Cat 3 Fuel- & energy-related (WTT/T&D)
+    "3.4": "1.2",   # Cat 4 Upstream freight -> Logistics
+    "3.5": "1.13",  # Cat 5 Waste generated in operations
+    "3.6": "1.17",  # Cat 6 Business travel / OC-funded stays
+    "3.7": "1.16",  # Cat 7 Employee commuting
+    "3.8": "1.1",   # Cat 8 Upstream leased assets
+    "3.9": "3.2",   # Cat 9 Downstream/spectator travel
+    "3.10": "1.19", # Cat 10 Processing of sold products
+    "3.11": "3.7",  # Cat 11 Use of sold products
+    "3.12": "1.9",  # Cat 12 End-of-life of sold products
+    "3.13": "3.5",  # Cat 13 Downstream leased assets
+    "3.14": "1.9",  # Cat 14 Franchises / licensees
+    "3.15": "3.7",  # Cat 15 Investments
+}
+
 
 @lru_cache(maxsize=1)
 def _load_register() -> list[dict]:
@@ -120,14 +147,26 @@ def generate_fa_plan_from_register(
         fa_name = r.get("faName", f"FA {fa_no:02d}")
         source_text = r.get("emissionSource", "")
 
+        ioc_cat = GHG_TO_IOC_CROSSWALK.get(cat_code, "1.19")
+        if cat_code == "3.1" and fa_no == 8:
+            ioc_cat = "1.10"  # Catering food procurement
+        elif cat_code == "3.1" and fa_no == 6:
+            ioc_cat = "1.4"   # Brand / signage
+        elif cat_code == "3.1" and fa_no == 33:
+            ioc_cat = "1.6"   # Sport equipment
+        elif cat_code == "3.1" and fa_no == 40:
+            ioc_cat = "1.8"   # Uniforms & kits
+
         data_obj = {
             "id": act_id,
             "faNo": fa_no,
             "faName": fa_name,
             "activityName": f"[{cat_code}] {r.get('category', 'Activity')}".strip(),
             "description": source_text,
-            "iocCategoryId": cat_code,
-            "iocCategoryName": r.get("category", ""),
+            "iocCategoryId": ioc_cat,
+            "iocCategoryName": f"IOC {ioc_cat}",
+            "ghgCategoryCode": cat_code,
+            "ghgCategoryName": r.get("category", ""),
             "excelRating": rating,
             "scope": scope,
             "boundaryDecision": "excluded" if is_shared else "unresolved",

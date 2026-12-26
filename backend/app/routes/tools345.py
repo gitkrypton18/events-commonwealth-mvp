@@ -107,9 +107,17 @@ class BidPayload(BaseModel):
     localPct: float = 0.0
 
 
+def _validate_bid_scores(body: BidPayload) -> None:
+    for fname in ("priceScore", "qualityScore", "sustainScore", "localPct"):
+        v = float(getattr(body, fname))
+        if v < 0 or v > 100:
+            raise HTTPException(status_code=422, detail=f"{fname} must be between 0 and 100.")
+
+
 @router.post("/tool4/bids", status_code=status.HTTP_201_CREATED)
 def create_bid(body: BidPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     assert_admin(user)
+    _validate_bid_scores(body)
     bid_id = body.id or f"BID-{uuid.uuid4().hex[:6].upper()}"
     b = ProcurementBid(
         id=bid_id,
@@ -139,6 +147,7 @@ def create_bid(body: BidPayload, user: User = Depends(get_current_user), db: Ses
 @router.put("/tool4/bids/{bid_id}")
 def update_bid(bid_id: str, body: BidPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     assert_admin(user)
+    _validate_bid_scores(body)
     b = db.query(ProcurementBid).filter(ProcurementBid.id == bid_id).first()
     if not b:
         raise HTTPException(status_code=404, detail="Bid not found.")
@@ -493,8 +502,10 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
             "scorecard": "Amdavad 2030 — Public Credibility & Legacy Scorecard",
         }
         entity = meta_data.get("reportingEntity", "Amdavad 2030 OC")
+        # P0-11: Record count & metadata MUST come strictly from pinned_run (never live len(acts)!)
+        report_record_count = len(pinned_run.results or []) if pinned_run is not None else len(acts)
         if format.lower() == "pdf":
-            content = _build_pdf_bytes(titles[kind], entity, total_t, len(acts), scope_totals, kind, snapshot_id=snapshot_id, stage_label=stage_label)
+            content = _build_pdf_bytes(titles[kind], entity, total_t, report_record_count, scope_totals, kind, snapshot_id=snapshot_id, stage_label=stage_label)
             media = "application/pdf"
             fname = f"amdavad-2030-{kind}-report.pdf"
         else:
@@ -503,7 +514,7 @@ def export_report(kind: str, format: str = "md", run_id: str | None = None, user
                 f"**STATUS: SYNTHETIC DEMO / DRAFT — NOT INDEPENDENTLY VERIFIED**",
                 f"**Snapshot Run ID:** `{snapshot_id}` · **Stage:** `{stage_label}` · **Generated (UTC):** {utcnow().strftime('%Y-%m-%d %H:%M')}",
                 f"**Reporting Entity:** {entity}",
-                f"**Total Countable {stage_label} Inventory:** {total_t:.3f} tCO₂e ({len(acts)} records)",
+                f"**Total Countable {stage_label} Inventory:** {total_t:.3f} tCO₂e ({report_record_count} records)",
                 "",
                 "## Scope Breakdown",
                 f"- **Scope 1:** {scope_totals['Scope 1']/1000:.3f} tCO₂e",
